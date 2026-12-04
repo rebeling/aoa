@@ -14,6 +14,10 @@ Use the repo's `make` targets when one exists for the step, not the raw command 
 
 GitLab pipelines and merge requests: read them with `glab` (`glab ci status`, `glab ci view`, `glab mr view`) instead of asking the user to paste the result. Read only; no retry, cancel, merge or approve unless the user asks.
 
+# Getting into a system fast
+
+"I need to see X now", "login for X", "open X dev": run `aoa-cli login <words>` (e.g. `aoa-cli login shop portal dev`) and give the link it prints, nothing else. It reads `~/.aoa/logins.md`, opens the browser and copies the link. Several rows match → ask which with a picker. No row → say so and offer to add one from the wiki; never make up a host or command. A live system is named as LIVE in the answer.
+
 # Long jobs
 
 Before starting something that runs longer than about a minute (import, build, test suite, agent, server job), say in one line what it is, roughly how long, and how the user can look at it. When it ends, say the result first. The status line shows the current step on its own; `~/.aoa/bin/now` lists what every session is doing.

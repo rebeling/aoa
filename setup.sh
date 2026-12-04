@@ -53,10 +53,29 @@ fi
 
 # Rules for texts sent to other people, and the helpers that hand them over without terminal line breaks.
 mkdir -p "$home/bin"
-for f in writing.md global.md wiki/build_arch.py wiki/build_gitlab.py bin/say bin/clipfix.swift bin/clipfix-install; do
+for f in writing.md global.md logins.md wiki/build_arch.py wiki/build_gitlab.py bin/say bin/now bin/clipfix.swift bin/clipfix-install; do
   [ -e "$home/$f" ] || cp "$repo/templates/$f" "$home/$f"
 done
-chmod +x "$home/bin/say" "$home/bin/clipfix-install"
+chmod +x "$home/bin/say" "$home/bin/now" "$home/bin/clipfix-install"
+
+# Quiet status line (usage at the start, the current step while Claude works) and the hook that feeds it.
+# Only added when you have no status line of your own; needs jq.
+for f in statusline.sh now-hook.sh; do
+  [ -e "$HOME/.claude/$f" ] || { cp "$repo/templates/claude/$f" "$HOME/.claude/$f"; chmod +x "$HOME/.claude/$f"; }
+done
+python3 - "$HOME/.claude/settings.json" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+d = json.loads(p.read_text()) if p.is_file() else {}
+if "statusLine" not in d:
+    d["statusLine"] = {"type": "command", "command": "~/.claude/statusline.sh"}
+    hooks = d.setdefault("hooks", {})
+    if not any("now-hook.sh" in json.dumps(v) for v in hooks.values()):
+        hooks.setdefault("PreToolUse", []).append({"matcher": "*", "hooks": [{"type": "command", "command": "~/.claude/now-hook.sh"}]})
+        hooks.setdefault("Stop", []).append({"hooks": [{"type": "command", "command": "~/.claude/now-hook.sh stop"}]})
+    p.write_text(json.dumps(d, indent=2) + "\n")
+PY
 
 # Rules for every project (your own file, e.g. how texts for other people are written): import it globally.
 if [ -f "$home/global.md" ]; then

@@ -82,6 +82,19 @@ aoa-cli board --sync --watch 300 # a tab that stays open and redraws
 /aoa-brief-list              # inside any Claude session: this morning's list again
 ```
 
+## Into a system, fast
+
+`~/.aoa/logins.md` is a table of your systems per environment: URL, server, and the command that prints a login link there (for Drupal `drush uli`). Say "I need to see the shop portal on dev" in any session, or type it yourself:
+
+```sh
+aoa-cli login shop portal dev   # runs the command over ssh, prints the link, copies it, opens the browser
+aoa-cli login                   # every system in the table
+```
+
+## What is Claude doing right now
+
+`./setup.sh` installs a quiet status line and a small hook (needs `jq`; skipped when you already have a status line). A fresh session shows the model and your usage in the five-hour window and the week once; while Claude runs a tool the line shows the current step; otherwise it is empty. `~/.aoa/bin/now` lists the current step of every session on the machine.
+
 ## Jumping back in
 
 Claude deletes old transcripts, and a new session knows nothing of the ones before it. `main.py sessions` reads every transcript once and keeps a digest per session in `~/.aoa/sessions/`: folder, branch, each prompt you typed, the last answer, the resume command. Pasted tokens are replaced by `[secret]`.

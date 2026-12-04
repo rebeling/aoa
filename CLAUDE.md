@@ -1,6 +1,6 @@
 # Private data
 
-This repo is public. Everything private lives outside it in `~/.aoa` (or `$AOA_HOME`): `tickets/`, `wiki/`, `briefs/`, `errors/`, `reviews/`, `memory/`, `sessions/`, `outbox/`, `bin/`, `sites.md`, `diag.sh`, `writing.md`, `global.md`, `.env`. Never create, copy or link any of it inside the repo folder, and never put hostnames, IPs, customer or ticket details into files of this repo; examples here stay generic. `./setup.sh` prepares a new machine. Paths below are written as `~/.aoa/...`; if `AOA_HOME` is set (shell, or `.env` in the repo, see `.env.example`), read them as that folder. Anything written into `~/.aoa` (notes, plans, reports, briefs, wiki) names paths under the home folder as `~/...`, never `/Users/<name>/`: `~/.aoa` is synced between machines with different user names.
+This repo is public. Everything private lives outside it in `~/.aoa` (or `$AOA_HOME`): `tickets/`, `wiki/`, `briefs/`, `errors/`, `reviews/`, `memory/`, `sessions/`, `outbox/`, `bin/`, `sites.md`, `logins.md`, `diag.sh`, `writing.md`, `global.md`, `.env`. Never create, copy or link any of it inside the repo folder, and never put hostnames, IPs, customer or ticket details into files of this repo; examples here stay generic. `./setup.sh` prepares a new machine. Paths below are written as `~/.aoa/...`; if `AOA_HOME` is set (shell, or `.env` in the repo, see `.env.example`), read them as that folder. Anything written into `~/.aoa` (notes, plans, reports, briefs, wiki) names paths under the home folder as `~/...`, never `/Users/<name>/`: `~/.aoa` is synced between machines with different user names.
 
 # Jira tickets
 
@@ -17,6 +17,7 @@ uv run main.py sync --json               # new / gone / changed since last snaps
 uv run main.py comment KEY "text"        # the only write: post a comment ("-" = text from stdin)
 uv run main.py board [KEY...] --json     # no Jira call: qual, next step, last report, review, git state per ticket, from ~/.aoa/tickets/
 uv run main.py sessions [KEY] --json     # no Jira call: prompts and last answer of earlier Claude sessions; --grep REGEX searches them, --days N limits
+uv run main.py login WORDS...            # no Jira call: login link for a system in ~/.aoa/logins.md (ssh, prints, copies, opens)
 ```
 
 "What did we do / decide / say about X earlier", "where did we stop" → run `sessions KEY` or `sessions --grep`, do not open transcript files. Digests are kept in `~/.aoa/sessions/` (`sessions --archive`, run by `/aoa-brief`), with tokens replaced by `[secret]`.
