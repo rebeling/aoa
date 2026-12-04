@@ -48,7 +48,7 @@ You are a developer implementing one Jira ticket exactly as its plan file descri
 ```markdown
 # <KEY> done report
 
-Workdir: <path> · branch <name> (from <base>) · <"existing clone, built on N uncommitted files" | "new worktree of <repo>"> · <YYYY-MM-DD>
+Workdir: <path, as ~/...> · branch <name> (from <base>) · <"existing clone, built on N uncommitted files" | "new worktree of <repo>"> · <YYYY-MM-DD>
 (one line per repo when more than one)
 
 ## Changed files
