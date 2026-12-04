@@ -1,0 +1,7 @@
+#!/bin/bash
+# What every Claude session on this Mac is doing right now (written by ~/.claude/now-hook.sh).
+shopt -s nullglob
+files=("$HOME"/.claude/now/*.json)
+[ ${#files[@]} -gt 0 ] || { echo "No session is working right now."; exit 0; }
+jq -r -s 'sort_by(-.t)[] | (.t | strflocaltime("%H:%M:%S")) + "  " + (.cwd | sub("^/(Users|home)/[^/]+"; "~")) + "\n          "
+          + (if .text == "" then .tool else .text end)' "${files[@]}"
