@@ -72,6 +72,22 @@ never in commits, merge requests, branch names or Jira comments. A notes line `-
 Also: `/aoa-error <pasted log>` finds the cause of a prod error read-only and suggests a fix (never fixes);
 `/aoa-wiki <question>` answers from the wiki, `/aoa-wiki ingest` updates it.
 
+## Texts for other people
+
+Slack messages, Jira comments and MR texts follow `~/.aoa/writing.md`: short first draft, result first, language and level per reader (a table you fill with your colleagues). `~/.aoa/global.md` imports it into every Claude session, so ticket sessions in other repos follow it too.
+
+Copying a text out of the terminal adds indents and line breaks. Two helpers in `~/.aoa/bin/` avoid that:
+
+```sh
+~/.aoa/bin/say <name> < text     # saves the text in ~/.aoa/outbox/ and puts it in the clipboard
+~/.aoa/bin/say --again [name]    # the last saved text again
+~/.aoa/bin/clipfix-install       # macOS, once: background helper that cleans a mouse selection of such a text
+```
+
+## Architecture map
+
+`uv run ~/.aoa/wiki/build_arch.py` draws `~/.aoa/arch.html` from the tables in `~/.aoa/wiki/connections.md`: who calls whom, one view per project, the systems most others depend on, the release order. `/aoa-wiki ingest` rebuilds it with the other generators.
+
 ## Principles
 
 - **Simple.** Markdown files and one small Python CLI on the standard library. Every agent has one job.
