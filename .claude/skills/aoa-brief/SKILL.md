@@ -20,6 +20,7 @@ Repo root is the directory containing `main.py`. Run all commands from there.
    What the quals mean (computed by the script, in this order): DONE closed in the notes · REPORTED newest `REPORT` is newer than the plan, next step = its `Next:` · UNPLANNED no `~/.aoa/tickets/KEY.md` · FEEDBACK review verdict OK · NO-REPO no repo in plan or notes · BLOCKED open questions in the plan · READY otherwise. Next step is a short human action, at most six words; commands live in the legend, not in the table.
 
 4. Tempo, always and cheap: `uv run main.py tempo --open` (local files only) lists days of the last two weeks with unbooked Claude time; add the dates of `~/.aoa/briefs/tempo-open.md` if it exists. Print one terminal line `Tempo open: <date> <open>, ...` (or `Tempo: all booked`); it never goes into the brief file. With `/aoa-brief tempo` (or "with tempo" / "time"): also follow `.claude/skills/aoa-tempo/SKILL.md` for the last working day (drafts as code blocks, booked picker).
+   Then `uv run main.py sessions --archive` (local, about a second): keeps a digest of every Claude session in `~/.aoa/sessions/`, because Claude deletes transcripts after its cleanup period. Print nothing for it.
 5. Write `~/.aoa/briefs/YYYY-MM-DD.md`:
    ```markdown
    # Brief YYYY-MM-DD

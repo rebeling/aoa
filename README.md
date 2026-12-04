@@ -72,6 +72,18 @@ never in commits, merge requests, branch names or Jira comments. A notes line `-
 Also: `/aoa-error <pasted log>` finds the cause of a prod error read-only and suggests a fix (never fixes);
 `/aoa-wiki <question>` answers from the wiki, `/aoa-wiki ingest` updates it.
 
+## Jumping back in
+
+Claude deletes old transcripts, and a new session knows nothing of the ones before it. `main.py sessions` reads every transcript once and keeps a digest per session in `~/.aoa/sessions/`: folder, branch, each prompt you typed, the last answer, the resume command. Pasted tokens are replaced by `[secret]`.
+
+```sh
+uv run main.py sessions --days 3          # what ran lately: one line per session
+uv run main.py sessions ABC-12            # every session on a ticket, plus prompts elsewhere that mention it
+uv run main.py sessions --grep 'deploy'   # who asked what, when, with the resume command
+```
+
+`/aoa-session` puts the ticket form into the first message of a new ticket session; `/aoa-brief` archives daily.
+
 ## Texts for other people
 
 Slack messages, Jira comments and MR texts follow `~/.aoa/writing.md`: short first draft, result first, language and level per reader (a table you fill with your colleagues). `~/.aoa/global.md` imports it into every Claude session, so ticket sessions in other repos follow it too.
@@ -109,6 +121,7 @@ uv run main.py mytickets [--json]                 # open tickets assigned to you
 uv run main.py get ABC-12 [--json] [--comments]   # one or more tickets in full
 uv run main.py sync [--json]                      # new / gone / changed / newly commented since last run
 uv run main.py board [KEY...] [--json|--md]       # status from ~/.aoa/tickets and the ticket worktrees
+uv run main.py sessions [KEY] [--grep REGEX]      # what earlier Claude sessions asked and ended with; --archive keeps digests
 uv run main.py comment ABC-12 "text"              # the only write; "-" reads the text from stdin
 uv run pytest
 ```

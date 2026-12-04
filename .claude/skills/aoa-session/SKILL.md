@@ -14,7 +14,7 @@ Hub = this aoa session (brief, planning, notes, wiki, Slack/Tempo texts). Ticket
    - Start line, short: `cd ~/<path>/<repo>-KEY && claude`
    - First message:
      ```
-     Ticket KEY "<title>". Plan: ~/.aoa/tickets/KEY.md, notes: ~/.aoa/tickets/KEY.notes.md (read both; hub CLAUDE.md rules apply). Jira: uv run --project <hub> <hub>/main.py get KEY --json --comments. Fix test-first, never commit (I commit). Commit and MR text: one line, no body, no Co-Authored-By, no Claude mention, no TODO-N key (local only). After each milestone (implemented, pushed, stage, live, done) run /aoa-report KEY. Time: /aoa-tempo.
+     Ticket KEY "<title>". Plan: ~/.aoa/tickets/KEY.md, notes: ~/.aoa/tickets/KEY.notes.md (read both; hub CLAUDE.md rules apply). Jira: uv run --project <hub> <hub>/main.py get KEY --json --comments. What earlier sessions on this ticket asked and ended with: uv run --project <hub> <hub>/main.py sessions KEY (read it before the first step if it prints any). Fix test-first, never commit (I commit). Commit and MR text: one line, no body, no Co-Authored-By, no Claude mention, no TODO-N key (local only). After each milestone (implemented, pushed, stage, live, done) run /aoa-report KEY. Time: /aoa-tempo.
      ```
 4. Append `- YYYY-MM-DD: session started in <workdir> on <branch>` to `~/.aoa/tickets/KEY.notes.md` (`<workdir>` as `~/...`). Paths under the home folder are written as `~/...` (never `/Users/<name>/`): `~/.aoa` syncs between machines with different user names.
 
