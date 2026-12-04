@@ -11,7 +11,7 @@ Needs [Claude Code](https://docs.claude.com/en/docs/claude-code), [uv](https://d
 ```sh
 git clone https://github.com/rebeling/aoa.git ~/Desktop/aoa
 cd ~/Desktop/aoa
-./setup.sh            # creates ~/.aoa, the memory setting and the `aoa` command, the global /aoa-report, /aoa-tempo, /aoa-wiki and /aoa-brief-list skills, the import of ~/.aoa/global.md if you have one
+./setup.sh            # creates ~/.aoa, the memory setting and the `aoa-cli` command, the global /aoa-report, /aoa-tempo, /aoa-wiki and /aoa-brief-list skills, the import of ~/.aoa/global.md if you have one
 $EDITOR ~/.aoa/.env   # JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN
 claude                # then type /aoa-brief
 ```
@@ -77,8 +77,8 @@ Also: `/aoa-error <pasted log>` finds the cause of a prod error read-only and su
 The brief belongs to the hub session, but you need it in the middle of ticket work too. Three ways that do not disturb the ticket session:
 
 ```sh
-aoa board                    # any terminal: current state of every ticket, no Jira call
-aoa board --sync --watch 300 # a tab that stays open and redraws
+aoa-cli board                    # any terminal: current state of every ticket, no Jira call
+aoa-cli board --sync --watch 300 # a tab that stays open and redraws
 /aoa-brief-list              # inside any Claude session: this morning's list again
 ```
 

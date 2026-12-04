@@ -43,12 +43,12 @@ for skill in aoa-report aoa-tempo aoa-wiki aoa-brief-list; do
   fi
 done
 
-# `aoa board`, `aoa sessions KEY` from any folder and any terminal tab.
+# `aoa-cli board`, `aoa-cli sessions KEY` from any folder and any terminal tab.
 mkdir -p "$HOME/.local/bin"
-if [ ! -e "$HOME/.local/bin/aoa" ]; then
-  printf '#!/bin/sh\nexec uv run --quiet --project "%s" "%s/main.py" "$@"\n' "$repo" "$repo" > "$HOME/.local/bin/aoa"
-  chmod +x "$HOME/.local/bin/aoa"
-  case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "add ~/.local/bin to your PATH to use the aoa command" ;; esac
+if [ ! -e "$HOME/.local/bin/aoa-cli" ]; then
+  printf '#!/bin/sh\nexec uv run --quiet --project "%s" "%s/main.py" "$@"\n' "$repo" "$repo" > "$HOME/.local/bin/aoa-cli"
+  chmod +x "$HOME/.local/bin/aoa-cli"
+  case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "add ~/.local/bin to your PATH to use the aoa-cli command" ;; esac
 fi
 
 # Rules for texts sent to other people, and the helpers that hand them over without terminal line breaks.
