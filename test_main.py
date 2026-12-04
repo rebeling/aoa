@@ -703,3 +703,73 @@ def test_resume_command_names_the_workdir_from_home(tmp_path):
     logs.mkdir(parents=True)
     (logs / "abc-123.jsonl").write_text("{}\n")
     assert main.resume_command(str(wd), tmp_path) == "cd ~/work/repo-AB-1 && claude --resume abc-123"
+
+
+def _session_file(path, cwd, branch, turns):
+    """turns: [(iso, "user"|"assistant", text)]"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for ts, role, text in turns:
+        content = text if role == "user" else [{"type": "text", "text": text}]
+        lines.append(json.dumps({"type": role, "timestamp": ts, "cwd": cwd, "gitBranch": branch,
+                                 "message": {"content": content}}, separators=(",", ":")))
+    path.write_text("\n".join(lines) + "\n")
+
+
+def test_session_digest_keeps_prompts_and_last_answer_and_hides_secrets(tmp_path):
+    f = tmp_path / "claude" / "projects" / "w" / "abc.jsonl"
+    _session_file(f, "/Users/alice/work/repo-AB-1", "fix/AB-1", [
+        ("2026-11-24T09:00:00.000Z", "user", "<system-reminder>ignore</system-reminder>fix the   login"),
+        ("2026-11-24T09:01:00.000Z", "assistant", "Looking."),
+        ("2026-11-24T09:02:00.000Z", "user", "! tool login glpat-abcdefghijklmnop1234"),
+        ("2026-11-24T09:03:00.000Z", "user", "<local-command-stdout>noise</local-command-stdout>"),
+        ("2026-11-24T09:05:00.000Z", "assistant", "Login fixed, tests pass."),
+    ])
+    d = main.session_digest(f)
+    assert (d["id"], d["label"], d["cwd"], d["branch"]) == ("abc", "AB-1", "~/work/repo-AB-1", "fix/AB-1")
+    assert d["prompts"] == [["2026-11-24T09:00", "fix the login"], ["2026-11-24T09:02", "! tool login [secret]"]]
+    assert d["answer"] == "Login fixed, tests pass." and (d["start"], d["end"]) == ("2026-11-24T09:00", "2026-11-24T09:02")
+
+
+def test_hub_session_is_labelled_by_the_key_talked_about_most(tmp_path):
+    f = tmp_path / "claude" / "projects" / "h" / "hub1.jsonl"
+    hub = tmp_path / "aoa"
+    _session_file(f, str(hub), "main", [("2026-11-24T10:00:00.000Z", "user", "plan AB-2"),
+                                        ("2026-11-24T10:01:00.000Z", "user", "AB-2 again, and AB-9 and XY-1")])
+    d = main.session_digest(f, [hub], "hub", {"AB-2", "AB-9"})
+    assert d["label"] == "AB-2" and d["keys"] == ["AB-2", "AB-9"]
+
+
+def test_sessions_archive_outlives_the_transcript(tmp_path, capsys):
+    home, claude = tmp_path / "aoa-home", tmp_path / "claude"
+    f = claude / "projects" / "w" / "abc.jsonl"
+    _session_file(f, str(tmp_path / "work" / "repo-AB-1"), "fix/AB-1",
+                  [("2026-11-24T09:00:00.000Z", "user", "why does the import fail"),
+                   ("2026-11-24T09:05:00.000Z", "assistant", "The CSV has a BOM.")])
+    env = {"AOA_HOME": str(home), "CLAUDE_CONFIG_DIR": str(claude)}
+    assert main.main(["sessions", "--archive"], env) == 0
+    assert (home / "sessions" / "abc.json").is_file()
+    f.unlink()  # Claude's cleanup removed the transcript
+    capsys.readouterr()
+    assert main.main(["sessions", "AB-1"], env) == 0
+    out = capsys.readouterr().out
+    assert "why does the import fail" in out and "last answer: The CSV has a BOM." in out and "claude --resume abc" in out
+    assert main.main(["sessions", "--grep", "bom"], env) == 0
+    assert "last answer: The CSV has a BOM." in capsys.readouterr().out
+    assert main.main(["sessions", "--grep", "nothing-like-this"], env) == 0
+    assert capsys.readouterr().out.strip() == "No sessions found."
+    assert main.main(["sessions", "--grep", "("], env) == 2
+
+
+def test_sessions_key_shows_only_matching_prompts_of_other_sessions(tmp_path, capsys):
+    home, claude, hub = tmp_path / "aoa-home", tmp_path / "claude", tmp_path / "elsewhere"
+    (home / "tickets").mkdir(parents=True)
+    (home / "tickets" / "AB-1.md").write_text("# plan\n")
+    (home / "tickets" / "AB-2.md").write_text("# plan\n")
+    _session_file(claude / "projects" / "h" / "s1.jsonl", str(hub), "main",
+                  [("2026-11-24T10:00:00.000Z", "user", "AB-2 first"), ("2026-11-24T10:01:00.000Z", "user", "AB-2 more"),
+                   ("2026-11-24T10:02:00.000Z", "user", "and what about AB-1"),
+                   ("2026-11-24T10:03:00.000Z", "assistant", "AB-2 is done.")])
+    assert main.main(["sessions", "AB-1"], {"AOA_HOME": str(home), "CLAUDE_CONFIG_DIR": str(claude)}) == 0
+    out = capsys.readouterr().out
+    assert "and what about AB-1" in out and "AB-2 first" not in out and "last answer" not in out

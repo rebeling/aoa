@@ -9,6 +9,8 @@ or from $AOA_HOME/.env (shell wins). See .env.example.
     uv run main.py get KEY [KEY...] [--json] [--comments]
     uv run main.py sync [--json] [--snapshot PATH]
     uv run main.py board [KEY...] [--json|--md] [--sync] [--watch SECONDS] [--wiki]   # offline status from ~/.aoa/tickets
+    uv run main.py tempo [date] [--open] [--book KEY DURATION [TEXT]]                  # Tempo drafts from sessions, commits, reports
+    uv run main.py sessions [KEY] [--grep REGEX] [--days N] [--archive] [--json]       # what earlier Claude sessions were about
     uv run main.py comment KEY "text"      # the only write; "-" reads text from stdin
 """
 
@@ -880,6 +882,142 @@ def run_tempo(args, env):
     return 0
 
 
+SECRET_RE = re.compile(r"\b(?:gh[pousr]_|glpat-|tgpat_|sk-|xox[abprs]-|AKIA)[A-Za-z0-9_\-]{8,}"
+                       r"|\b(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{40,}\b")
+NOISE_RE = re.compile(r"<(system-reminder|local-command-[a-z]+|command-[a-z]+|bash-std(?:out|err)|task-notification)>"
+                      r".*?</\1>", re.S)
+
+
+def clean_prompt(text, limit=300):
+    """A prompt as one short line: harness blocks and pasted secrets removed."""
+    text = NOISE_RE.sub("", text)
+    text = re.sub(r"</?(?:bash-input|pasted_content)[^>]*>", " ", text)
+    text = SECRET_RE.sub("[secret]", " ".join(text.split()))
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def session_digest(path, hub_dirs=(), default="hub", keys=()):
+    """What one transcript was about: where, when, every prompt the user typed, the last answer.
+    None for a transcript without a typed prompt."""
+    prompts, last, cwd, branch, first, end = [], None, None, None, None, None
+    mentions = {}
+    with open(path, errors="ignore") as fh:
+        for line in fh:
+            is_user = '"type":"user"' in line
+            if not is_user and '"type":"assistant"' not in line:
+                continue
+            if not is_user:
+                last = line
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("isSidechain"):
+                continue
+            raw = prompt_text(rec)
+            text = clean_prompt(raw)
+            if not text or not rec.get("timestamp"):
+                continue
+            cwd, branch = rec.get("cwd") or cwd, rec.get("gitBranch") or branch
+            first, end = first or rec["timestamp"], rec["timestamp"]
+            prompts.append([rec["timestamp"][:16], text])
+            for k in KEY_RE.findall(raw):
+                if not keys or k in keys:
+                    mentions[k] = mentions.get(k, 0) + 1
+    if not prompts or not cwd:
+        return None
+    answer = ""
+    if last:
+        try:
+            content = json.loads(last).get("message", {}).get("content")
+            if isinstance(content, list):
+                content = "\n".join(x.get("text", "") for x in content if isinstance(x, dict) and x.get("type") == "text")
+            answer = SECRET_RE.sub("[secret]", (content or "").strip())[:1200]
+        except ValueError:
+            pass
+    label = session_label(local_path(cwd), branch, [Path(h) for h in hub_dirs], default)
+    if (label == default or label.startswith("?")) and mentions:
+        label = max(mentions, key=mentions.get)  # hub or plain clone: the key talked about most
+    return {"id": Path(path).stem, "label": label, "keys": sorted(mentions), "cwd": home_path(cwd),
+            "branch": branch or "", "start": first[:16], "end": end[:16], "prompts": prompts, "answer": answer}
+
+
+def collect_sessions(claude_home, archive, days=None, hub_dirs=(), default="hub", keys=(), save=False):
+    """Digests of every transcript still on disk plus archived ones, newest first.
+    `save` stores each digest in `archive`, so it outlives Claude's transcript cleanup."""
+    archive = Path(archive)
+    found = {}
+    if archive.is_dir():
+        for f in archive.glob("*.json"):
+            try:
+                found[f.stem] = json.loads(f.read_text())
+            except ValueError:
+                continue
+    for f in Path(claude_home, "projects").glob("*/*.jsonl"):
+        stored = archive / f"{f.stem}.json"
+        if stored.is_file() and stored.stat().st_mtime >= f.stat().st_mtime:
+            continue
+        d = session_digest(f, hub_dirs, default, keys)
+        if not d:
+            continue
+        found[d["id"]] = d
+        if save:
+            archive.mkdir(parents=True, exist_ok=True)
+            stored.write_text(json.dumps(d, ensure_ascii=False))
+    rows = sorted(found.values(), key=lambda d: d["end"], reverse=True)
+    if days is not None:
+        lo = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M")
+        rows = [d for d in rows if d["end"] >= lo]
+    return rows
+
+
+def format_sessions(rows, full=False, pattern=None):
+    out = []
+    for d in rows:
+        head = f"{d['start'][:10]} {d['start'][11:]}  {d['label']:<14} {d['cwd']}  {d['branch']}"
+        if pattern:
+            hits = [f"  {t[5:].replace('T', ' ')}  {text}" for t, text in d["prompts"] if pattern.search(text)]
+            if pattern.search(d["answer"]):
+                hits.append("  last answer: " + short(" ".join(d["answer"].split()), 300))
+            if hits:
+                out += [head + f"  claude --resume {d['id']}"] + hits + [""]
+        elif full:
+            out += [head, f"  cd {d['cwd']} && claude --resume {d['id']}"]
+            out += [f"  {t[11:]}  {text}" for t, text in d["prompts"]]
+            out += ["  last answer: " + " ".join(d["answer"].split()), ""] if d["answer"] else [""]
+        else:
+            out.append(f"{head}  {len(d['prompts']):>3} prompts  {short(d['prompts'][0][1], 60)}")
+    return "\n".join(out).rstrip() or "No sessions found."
+
+
+def run_sessions(args, env):
+    home = aoa_home(env)
+    tdir = Path(args.tickets)
+    claude_home = Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    hub_dirs = [Path(__file__).resolve().parent, home.resolve()]
+    keys = known_keys(tdir, load_snapshot(tdir / "snapshot.json"))
+    rows = collect_sessions(claude_home, home / "sessions", args.days, hub_dirs,
+                            env.get("AOA_TEMPO_DEFAULT") or "hub", keys, save=args.archive)
+    if args.archive and not (args.key or args.grep or args.json):
+        print(f"{len(rows)} sessions in {home_path(home / 'sessions')}")
+        return 0
+    if args.key:
+        own = [d for d in rows if d["label"] == args.key or args.key in d["cwd"]]
+        # Sessions about something else that mention the key: only the prompts that do.
+        other = [{**d, "prompts": hits, "answer": ""} for d in rows if d not in own and args.key in d["keys"]
+                 and (hits := [p for p in d["prompts"] if args.key in p[1]])]
+        rows = sorted(own + other, key=lambda d: d["end"], reverse=True)
+    pattern = re.compile(args.grep, re.I) if args.grep else None
+    if args.json:
+        if pattern:
+            rows = [d for d in rows if pattern.search(d["answer"]) or any(pattern.search(t) for _, t in d["prompts"])]
+        print(json.dumps(rows, ensure_ascii=False))
+    else:
+        print(format_sessions(rows, full=bool(args.key), pattern=pattern))
+    return 0
+
+
 def resolve_day(text, today):
     if text in ("today", "yesterday"):
         return (today - timedelta(days=text == "yesterday")).isoformat()
@@ -966,6 +1104,14 @@ def main(argv=None, env=None):
                    help="record a booked entry in ~/.aoa/tempo/YYYY-MM.md (local only)")
     p.add_argument("--date", dest="book_date", help=argparse.SUPPRESS)
     p.add_argument("--tickets", default=str(tickets_dir))
+    p = sub.add_parser("sessions", help="what earlier Claude sessions were about (no Jira call)")
+    p.add_argument("key", nargs="?", help="ticket key or folder name: every prompt and the last answer of its sessions")
+    p.add_argument("--grep", metavar="REGEX", help="only prompts and last answers that match")
+    p.add_argument("--days", type=int, metavar="N", help="only sessions active in the last N days")
+    p.add_argument("--archive", action="store_true",
+                   help="store the digests in ~/.aoa/sessions/ so they outlive Claude's transcript cleanup")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--tickets", default=str(tickets_dir))
     args = parser.parse_args(argv)
 
     try:
@@ -974,6 +1120,11 @@ def main(argv=None, env=None):
                 raise CliError("--book needs KEY DURATION [TEXT]", 2)
             args.date = args.book_date or args.date
             return run_tempo(args, env)
+        if args.cmd == "sessions":
+            try:
+                return run_sessions(args, env)
+            except re.error as e:
+                raise CliError(f"--grep: {e}", 2)
         if args.cmd == "board":
             try:
                 return run_board(args, env)
