@@ -32,13 +32,21 @@ if "autoMemoryDirectory" not in d:
     p.write_text(json.dumps(d, indent=2) + "\n")
 PY
 
-# /aoa-report must work from ticket sessions in other repos.
+# /aoa-report, /aoa-tempo and /aoa-wiki must work from ticket sessions in other repos.
 mkdir -p "$HOME/.claude/skills"
-link="$HOME/.claude/skills/aoa-report"
-if [ -L "$link" ] || [ ! -e "$link" ]; then
-  ln -sfn "$repo/.claude/skills/aoa-report" "$link"
-else
-  echo "kept $link: it is a real folder, not a link. Remove it yourself if /aoa-report should come from this repo."
+for skill in aoa-report aoa-tempo aoa-wiki; do
+  link="$HOME/.claude/skills/$skill"
+  if [ -L "$link" ] || [ ! -e "$link" ]; then
+    ln -sfn "$repo/.claude/skills/$skill" "$link"
+  else
+    echo "kept $link: it is a real folder, not a link. Remove it yourself if /$skill should come from this repo."
+  fi
+done
+
+# Rules for every project (your own file, e.g. how texts for other people are written): import it globally.
+if [ -f "$home/global.md" ]; then
+  case "$home" in "$HOME"/*) import="@~${home#"$HOME"}/global.md" ;; *) import="@$home/global.md" ;; esac
+  grep -qxF "$import" "$HOME/.claude/CLAUDE.md" 2>/dev/null || printf '%s\n' "$import" >> "$HOME/.claude/CLAUDE.md"
 fi
 
 echo "private data: $home"

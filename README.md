@@ -11,7 +11,7 @@ Needs [Claude Code](https://docs.claude.com/en/docs/claude-code), [uv](https://d
 ```sh
 git clone https://github.com/rebeling/aoa.git ~/Desktop/aoa
 cd ~/Desktop/aoa
-./setup.sh            # creates ~/.aoa, the memory setting and the global /aoa-report skill
+./setup.sh            # creates ~/.aoa, the memory setting and the global /aoa-report, /aoa-tempo and /aoa-wiki skills, the import of ~/.aoa/global.md if you have one
 $EDITOR ~/.aoa/.env   # JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN
 claude                # then type /aoa-brief
 ```
@@ -37,7 +37,7 @@ that path in the `aoa-report` and `aoa-session` skills.
 ## A day
 
 1. **`/aoa-brief`**, once in the morning. Syncs Jira, shows what changed, qualifies every ticket, writes the brief.
-   It plans and starts nothing.
+   It plans and starts nothing. `/aoa-brief-list` shows that brief's list again without a new sync.
 2. **`uv run main.py board`** any time after. Same table, instant, no Jira call, no model.
    `board --sync --watch 300` keeps a live view open.
 3. **`/aoa-ticket-planner KEY`** writes the plan. Answers and decisions: `/aoa-brief KEY: <note>`.
@@ -45,6 +45,7 @@ that path in the `aoa-report` and `aoa-session` skills.
    Or `/aoa-work KEY`: coder implements test-first, reviewer checks against the plan, at most two rounds.
 5. **`/aoa-report KEY`** in the ticket session after each milestone. The board shows it with its next step.
 6. You commit, push and deploy.
+7. **`/aoa-tempo [date]`** drafts the day's Tempo entries from session times, commits and reports; the brief lists days still open.
 
 ```
 KEY     QUAL       STATUS       REPORT         GIT                  NEXT                 TITLE

@@ -1,6 +1,6 @@
 # Private data
 
-This repo is public. Everything private lives outside it in `~/.aoa` (or `$AOA_HOME`): `tickets/`, `wiki/`, `briefs/`, `errors/`, `reviews/`, `memory/`, `sites.md`, `diag.sh`, `.env`. Never create, copy or link any of it inside the repo folder, and never put hostnames, IPs, customer or ticket details into files of this repo; examples here stay generic. `./setup.sh` prepares a new machine. Paths below are written as `~/.aoa/...`; if `AOA_HOME` is set (shell, or `.env` in the repo, see `.env.example`), read them as that folder.
+This repo is public. Everything private lives outside it in `~/.aoa` (or `$AOA_HOME`): `tickets/`, `wiki/`, `briefs/`, `errors/`, `reviews/`, `memory/`, `sites.md`, `diag.sh`, `.env`. Never create, copy or link any of it inside the repo folder, and never put hostnames, IPs, customer or ticket details into files of this repo; examples here stay generic. `./setup.sh` prepares a new machine. Paths below are written as `~/.aoa/...`; if `AOA_HOME` is set (shell, or `.env` in the repo, see `.env.example`), read them as that folder. Anything written into `~/.aoa` (notes, plans, reports, briefs, wiki) names paths under the home folder as `~/...`, never `/Users/<name>/`: `~/.aoa` is synced between machines with different user names.
 
 # Jira tickets
 
@@ -35,7 +35,9 @@ existing clone whose branch contains the key. Never guess a repo. Timetracking b
 
 # Workflow
 
-- `/aoa-brief` morning, once a day in a fresh session: `main.py sync` diffs tickets against `~/.aoa/tickets/snapshot.json`, `main.py board` qualifies them; plans nothing; writes `~/.aoa/briefs/YYYY-MM-DD.md`. `/aoa-brief tempo` adds Tempo estimates. Status during the day: `uv run main.py board`.
+- `/aoa-brief` morning, once a day in a fresh session: `main.py sync` diffs tickets against `~/.aoa/tickets/snapshot.json`, `main.py board` qualifies them; plans nothing; writes `~/.aoa/briefs/YYYY-MM-DD.md`. It also prints days with unbooked time; `/aoa-brief tempo` adds the drafts. Status during the day: `uv run main.py board`.
+- `/aoa-tempo [date|KEY]` (hub or any ticket session): `main.py tempo` drafts the day's entries from Claude session times (ticket key from branch or worktree, hub time by the key last mentioned, else `AOA_TEMPO_DEFAULT`), the user's commits in the `repos.md` clones and that day's REPORT notes. Printed as code blocks; on the user's pick `main.py tempo --book` records them in `~/.aoa/tempo/YYYY-MM.md`. Booking in Tempo stays the user's; no Jira worklog call (Tempo bookings are not Jira worklogs here).
+- `/aoa-brief-list` prints the table of the newest brief again: no sync, no qualification, writes nothing.
 - `/aoa-brief KEY: note` records a change for one ticket in `~/.aoa/tickets/KEY.notes.md` and re-plans it.
 - `/aoa-ticket-planner KEY [KEY...]` plans given tickets on demand. `/aoa-brief` never plans a ticket just because its notes changed.
 - `/aoa-work KEY` runs coder → reviewer (max 2 rounds). Workdir is the existing clone whose branch contains KEY (building on the user's uncommitted work there), else a new git worktree `<repo>-KEY` on `fix/KEY` or `feature/KEY`. Other clones are never touched. Nothing is committed; the user commits.
