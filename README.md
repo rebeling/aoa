@@ -125,7 +125,7 @@ Copying a text out of the terminal adds indents and line breaks. Two helpers in 
 
 ## GitLab inventory
 
-`uv run ~/.aoa/wiki/build_gitlab.py` reads every GitLab project you are a member of through `glab` (a `read_api` token is enough) and writes `~/.aoa/wiki/gitlab.md`: stack, last activity, CI, local clone, and which of your own packages each project requires, taken from `composer.json`, `package.json`, `pyproject.toml` and `requirements.txt` on the default branch. The table "own packages and who requires them" answers "what does a change in module X reach". The architecture map shows the same as the view "Code (GitLab)". Answers are cached per project, so a second run only asks for what changed.
+`uv run ~/.aoa/wiki/build_gitlab.py` reads every GitLab project you are a member of through `glab` (a `read_api` token is enough) and writes `~/.aoa/wiki/gitlab.md`: stack, last activity, CI, local clone, and which of your own packages each project requires, taken from `composer.json`, `package.json`, `pyproject.toml` and `requirements.txt` on the default branch. The table "own packages and who requires them" answers "what does a change in module X reach". It also lists stacks and versions (Drupal core, PHP, Python, Node), main language, CI and deploy jobs, shared pipeline templates, modules kept in a repo's own module folder (and which of them are copied into several repos), and packages that usually come as a pair but are missing in some projects. The architecture map shows the same as the view "Code (GitLab)". Answers are cached per project, so a second run only asks for what changed.
 
 ## Infrastructure map
 
