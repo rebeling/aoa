@@ -6,7 +6,6 @@
 Run: uv run wiki/build_arch.py
 Source of truth stays connections.md; fix a wrong arrow there, never in the page.
 """
-import html
 import json
 import re
 from pathlib import Path
@@ -63,7 +62,13 @@ def main() -> None:
         gl = json.loads((WIKI / "gitlab.json").read_text())
         code = [{"from": e["from_label"], "to": e["to_label"], "label": e["how"], "note": "", "watch": "",
                  "how": f"Requires it through {e['how']} (default branch, read {gl['built']})"} for e in gl["edges"]]
-    data = {"nodes": nodes, "edges": edges, "projects": projects, "order": order, "code": code}
+    infra, hosts = [], []  # project to server, if build_infra.py has run
+    if (WIKI / "infra.json").is_file():
+        inf = json.loads((WIKI / "infra.json").read_text())
+        hosts = inf["hosts"]
+        infra = [{"from": e["from"], "to": e["to"], "label": e["label"], "note": "", "watch": "",
+                  "how": f"Runs there: {e['label']} (drush site aliases, read {inf['built']})"} for e in inf["edges"]]
+    data = {"nodes": nodes, "edges": edges, "projects": projects, "order": order, "code": code, "infra": infra, "hosts": hosts}
     OUT.write_text(PAGE.replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("</", "<\\/")))
     print(f"{str(OUT).replace(str(Path.home()), '~')}: {len(nodes)} systems, {len(edges)} connections, {len(projects)} projects")
 
@@ -90,7 +95,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;v
 th{color:var(--mut);font-weight:600}td.a{white-space:nowrap;font-weight:600}.wrap{overflow-x:auto}
 </style></head><body><main>
 <h1>Architecture map</h1>
-<p class="sub">Who talks to whom. An arrow A → B means: A calls or reads B, so a change in B can break A. Built from <code>wiki/connections.md</code>; the "Code (GitLab)" view shows what each project's manifest requires.</p>
+<p class="sub">Who talks to whom. An arrow A → B means: A calls or reads B, so a change in B can break A. Built from <code>wiki/connections.md</code>; "Code (GitLab)" shows what each project's manifest requires, "Infrastructure" which project runs on which server.</p>
 <div class="tabs" id="tabs"></div>
 <div id="graph"></div>
 <p class="legend">Boxes: our repos. <b>Rounded, coloured border</b>: systems we do not own.</p>
@@ -106,20 +111,22 @@ mermaid.initialize({startOnLoad:false, theme: dark ? 'dark' : 'neutral', securit
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ids = new Map();
 const id = n => { if (!ids.has(n)) ids.set(n, 'n' + ids.size); return ids.get(n); };
-const CODE = 'Code (GitLab)';
+const CODE = 'Code (GitLab)', INFRA = 'Infrastructure';
+const HOSTS = new Set(D.hosts);
 const lab = s => s.replace(/["\[\]{}|<>`]/g, ' ').replace(/\s+/g, ' ').trim();
 let view = 'All';
 
 function edgesFor(v){
   if (v === 'All') return D.edges;
   if (v === CODE) return D.code;
+  if (v === INFRA) return D.infra;
   const m = new Set(D.projects[v] || []);
   return D.edges.filter(e => m.has(e.from) || m.has(e.to) || e.from === v);
 }
 async function draw(){
   const es = edgesFor(view), used = new Set(es.flatMap(e => [e.from, e.to]));
   let g = 'flowchart LR\n';
-  for (const n of used) g += (D.nodes[n] || view === CODE) ? `  ${id(n)}["${lab(n)}"]\n` : `  ${id(n)}(["${lab(n)}"]):::ext\n`;
+  for (const n of used) g += (D.nodes[n] || view === CODE || (view === INFRA && !HOSTS.has(n))) ? `  ${id(n)}["${lab(n)}"]\n` : `  ${id(n)}(["${lab(n)}"]):::ext\n`;
   for (const e of es) g += `  ${id(e.from)} -->|"${lab(e.label)}"| ${id(e.to)}\n`;
   g += `  classDef ext stroke:${dark ? '#e0a84a' : '#8a5a00'},stroke-width:2px\n`;
   const {svg} = await mermaid.render('g' + Date.now(), g);
@@ -142,7 +149,7 @@ function facts(){
     card('Not ours, but we need it', ext.map(esc));
   document.getElementById('order').innerHTML = D.order.map(o => `<li>${esc(o)}</li>`).join('');
 }
-document.getElementById('tabs').innerHTML = ['All', ...Object.keys(D.projects), ...(D.code.length ? [CODE] : [])].map(p => `<button>${esc(p)}</button>`).join('');
+document.getElementById('tabs').innerHTML = ['All', ...Object.keys(D.projects), ...(D.code.length ? [CODE] : []), ...(D.infra.length ? [INFRA] : [])].map(p => `<button>${esc(p)}</button>`).join('');
 document.getElementById('tabs').addEventListener('click', e => { if (e.target.tagName === 'BUTTON'){ view = e.target.textContent; draw(); } });
 facts(); draw();
 </script></body></html>

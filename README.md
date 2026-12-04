@@ -127,6 +127,10 @@ Copying a text out of the terminal adds indents and line breaks. Two helpers in 
 
 `uv run ~/.aoa/wiki/build_gitlab.py` reads every GitLab project you are a member of through `glab` (a `read_api` token is enough) and writes `~/.aoa/wiki/gitlab.md`: stack, last activity, CI, local clone, and which of your own packages each project requires, taken from `composer.json`, `package.json`, `pyproject.toml` and `requirements.txt` on the default branch. The table "own packages and who requires them" answers "what does a change in module X reach". The architecture map shows the same as the view "Code (GitLab)". Answers are cached per project, so a second run only asks for what changed.
 
+## Infrastructure map
+
+`uv run ~/.aoa/wiki/build_infra.py` (after `build_gitlab.py`) writes `~/.aoa/wiki/infrastructure.md`: every server and what runs on it, the sites each code base serves, each site with environment, URL, server and folder, and how many sites a change in one of your own packages reaches. It reads the drush site aliases and site folders on GitLab, the GitLab environments and `~/.ssh/config`. The architecture map shows it as the view "Infrastructure". Aliases in a repo can be out of date; your wiki project pages win.
+
 ## Principles
 
 - **Simple.** Markdown files and one small Python CLI on the standard library. Every agent has one job.

@@ -17,7 +17,6 @@ or from $AOA_HOME/.env (shell wins). See .env.example.
 
 import argparse
 import base64
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -25,10 +24,11 @@ import shlex
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import urlopen  # patched in tests
 
@@ -257,7 +257,7 @@ def format_sync(diff):
 NOTE_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}): ?(.*)")
 # A ticket is closed by a note the user stands behind: "done (user).", "(user) Done.", "closed by user: …",
 # a "REPORT done" from the ticket session, or a line ending in "Status: done.". "Done: part one" does not count.
-CLOSED_RE = re.compile(r"^\(user\) (done|closed)\b|^(done|closed) (\(user|by user)|^REPORT done\b|\bstatus: done\.?$", re.I)
+CLOSED_RE = re.compile(r"^\(user\) (done|closed)\b|^(done|closed) (\(user|by user)|^REPORT done\b|\bstatus: done\.?$", re.IGNORECASE)
 PLAN_NEUTRAL_RE = re.compile(r"REPORT |session started |\d{1,3}%")  # notes that never call for a new plan
 QUAL_NEXT = {"UNPLANNED": "Plan it", "FEEDBACK": "Waiting for feedback",
              "READY": "Ready to implement", "NO-REPO": "Name the repo", "DONE": "Close it"}
@@ -283,7 +283,7 @@ def parse_notes(text):
 
 
 def section(text, heading):
-    m = re.search(rf"^## {re.escape(heading)}\s*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    m = re.search(rf"^## {re.escape(heading)}\s*\n(.*?)(?=^## |\Z)", text, re.DOTALL | re.MULTILINE)
     return m[1].strip() if m else ""
 
 
@@ -343,8 +343,8 @@ def ticket_row(key, tdir, snap):
             row["url"], row["title"] = row["url"] or m[1], row["title"] or m[2]
         m = re.search(r"planned (\d{4}-\d{2}-\d{2})", plan)
         row["planned"] = m[1] if m else None
-        row["questions"] = len(re.findall(r"^\d+\. ", section(plan, "Open questions for the ticket writer"), re.M))
-        row["repos"] = re.findall(r"^- Repo: (\S+)", section(plan, "Repo and files"), re.M)
+        row["questions"] = len(re.findall(r"^\d+\. ", section(plan, "Open questions for the ticket writer"), re.MULTILINE))
+        row["repos"] = re.findall(r"^- Repo: (\S+)", section(plan, "Repo and files"), re.MULTILINE)
     if not row["title"]:
         row["title"] = re.sub(rf"^{re.escape(key)}\s*[—:-]*\s*", "", note_title)
     if not row["title"] and entries:
@@ -354,7 +354,7 @@ def ticket_row(key, tdir, snap):
         first = text.splitlines()[0] if text else ""
         if CLOSED_RE.search(first):
             row["closed"] = True
-        elif re.match(r"reopened\b", first, re.I):
+        elif re.match(r"reopened\b", first, re.IGNORECASE):
             row["closed"] = False
         m = re.match(r"Jira key ([A-Z][A-Z0-9]*-\d+)", first)
         if m:
@@ -377,7 +377,7 @@ def ticket_row(key, tdir, snap):
             hand = (min(int(m[1]), 100), m[2].strip().rstrip("."))
     row["repos"] = [r for r in row["repos"] if not r.startswith("unknown")]
     if review:
-        verdicts = re.findall(r"^## Verdict: (\w+)", review, re.M)
+        verdicts = re.findall(r"^## Verdict: (\w+)", review, re.MULTILINE)
         row["review"] = verdicts[-1] if verdicts else None
     if entries:
         row["last_note"] = entries[-1][0]
@@ -886,7 +886,7 @@ def run_tempo(args, env):
 SECRET_RE = re.compile(r"\b(?:gh[pousr]_|glpat-|tgpat_|sk-|xox[abprs]-|AKIA)[A-Za-z0-9_\-]{8,}"
                        r"|\b(?=[A-Za-z0-9_\-]*\d)(?=[A-Za-z0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{40,}\b")
 NOISE_RE = re.compile(r"<(system-reminder|local-command-[a-z]+|command-[a-z]+|bash-std(?:out|err)|task-notification)>"
-                      r".*?</\1>", re.S)
+                      r".*?</\1>", re.DOTALL)
 
 
 def clean_prompt(text, limit=300):
@@ -1009,7 +1009,7 @@ def run_sessions(args, env):
         other = [{**d, "prompts": hits, "answer": ""} for d in rows if d not in own and args.key in d["keys"]
                  and (hits := [p for p in d["prompts"] if args.key in p[1]])]
         rows = sorted(own + other, key=lambda d: d["end"], reverse=True)
-    pattern = re.compile(args.grep, re.I) if args.grep else None
+    pattern = re.compile(args.grep, re.IGNORECASE) if args.grep else None
     if args.json:
         if pattern:
             rows = [d for d in rows if pattern.search(d["answer"]) or any(pattern.search(t) for _, t in d["prompts"])]

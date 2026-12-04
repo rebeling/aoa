@@ -204,7 +204,7 @@ def main() -> None:
         for target, how in sorted(deps.items()):
             edges.append({"from": me, "to": target, "how": how})
         last = datetime.fromisoformat(p["last_activity_at"].replace("Z", "+00:00")).date()
-        rows.append({"path": me, "group": me.rsplit("/", 1)[0], "name": p["path"], "url": p["web_url"],
+        rows.append({"id": p["id"], "path": me, "group": me.rsplit("/", 1)[0], "name": p["path"], "url": p["web_url"],
                      "last": last.isoformat(), "stale": (today - last).days > STALE_MONTHS * 30.5,
                      "stack": i["stack"], "ci": ".gitlab-ci.yml" in f["root"], "branch": p.get("default_branch") or "",
                      "clones": clones.get(me.lower(), []), "requires": sorted(deps)})

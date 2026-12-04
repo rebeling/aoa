@@ -53,7 +53,7 @@ fi
 
 # Rules for texts sent to other people, and the helpers that hand them over without terminal line breaks.
 mkdir -p "$home/bin"
-for f in writing.md global.md logins.md wiki/build_arch.py wiki/build_gitlab.py bin/say bin/now bin/clipfix.swift bin/clipfix-install; do
+for f in writing.md global.md logins.md wiki/build_arch.py wiki/build_gitlab.py wiki/build_infra.py bin/say bin/now bin/clipfix.swift bin/clipfix-install; do
   [ -e "$home/$f" ] || cp "$repo/templates/$f" "$home/$f"
 done
 chmod +x "$home/bin/say" "$home/bin/now" "$home/bin/clipfix-install"
