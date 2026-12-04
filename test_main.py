@@ -320,10 +320,20 @@ def test_sync_reports_changed_fields_with_old_and_new(fake, capsys, tmp_path):
 def test_sync_reports_gone_and_drops_from_snapshot(fake, capsys, tmp_path):
     snap = tmp_path / "snapshot.json"
     snap.write_text(json.dumps({"A-1": {"key": "A-1", "updated": "x"}}))
-    fake(search_page())
+    fake(search_page(), {"accountId": "me"})  # empty list, login checked and fine
     main.main(["sync", "--snapshot", str(snap), "--json"], ENV)
     assert json.loads(capsys.readouterr().out)["gone"] == ["A-1"]
     assert json.loads(snap.read_text()) == {}
+    assert json.loads(snap.with_name("snapshot.prev.json").read_text())["A-1"]["updated"] == "x"
+
+
+def test_sync_keeps_snapshot_when_jira_rejects_the_login(fake, capsys, tmp_path):
+    snap = tmp_path / "snapshot.json"
+    snap.write_text(json.dumps({"A-1": {"key": "A-1", "updated": "x"}}))
+    fake(search_page(), http_error(401, {"errorMessages": []}))  # bad token: search looks empty
+    assert main.main(["sync", "--snapshot", str(snap), "--json"], ENV) == 1
+    assert "Snapshot kept" in capsys.readouterr().err
+    assert json.loads(snap.read_text()) == {"A-1": {"key": "A-1", "updated": "x"}}
 
 
 def test_sync_text_output(fake, capsys, tmp_path):
@@ -479,8 +489,8 @@ def test_board_all_and_named_keys_include_closed_and_gone(tdir, tmp_path):
 def test_board_command_needs_no_credentials_and_prints_md(tdir, capsys):
     assert main.main(["board", "--md", "--tickets", str(tdir)], env={}) == 0
     out = capsys.readouterr().out
-    assert "| [A-3](u/A-3) | Sum A-3 | To Do | High | BLOCKED | Clarify 2 questions |" in out
-    assert "| TODO-2 | New thing to do. More text. | — | — | — |  |" in out
+    assert "| [A-3](u/A-3) | Sum A-3 | To Do | High | BLOCKED | 10% | Clarify 2 questions |" in out
+    assert "| TODO-2 | New thing to do. More text. | — | — | — | 0% |  |" in out
 
 
 def test_board_wiki_writes_tickets_page(tdir, capsys):
@@ -578,3 +588,118 @@ def test_watch_keeps_running_when_a_jira_check_fails(tdir, capsys, monkeypatch):
     monkeypatch.setattr(main.time, "sleep", stop)
     assert main.main(["board", "--sync", "--watch", "60", "--tickets", str(tdir)], env=dict(ENV)) == 0
     assert "Jira check failed" in capsys.readouterr().out
+
+
+def test_board_progress_from_state_and_newest_hand_set_value(tdir, tmp_path):
+    rows = {r["key"]: r for r in main.board(tdir, tdir / "snapshot.json", home=tmp_path)}
+    assert {k: r["progress"] for k, r in rows.items()} == {
+        "TODO-2": 0, "A-1": 90, "A-2": 20, "A-3": 10, "A-4": 10, "A-5": 70, "A-6": 70}
+    with (tdir / "A-6.notes.md").open("a") as f:
+        f.write("- 2026-11-13: 60% app part missing\n")
+    (row,) = main.board(tdir, tdir / "snapshot.json", keys=["A-6"], home=tmp_path)
+    assert row["progress"] == 60 and row["missing"] == "app part missing"
+    assert row["notes_newer"] is False
+    with (tdir / "A-6.notes.md").open("a") as f:
+        f.write("- 2026-11-14: REPORT stage. App done. Next: go live.\n")
+    (row,) = main.board(tdir, tdir / "snapshot.json", keys=["A-6"], home=tmp_path)
+    assert row["progress"] == 90 and row["missing"] == ""
+    assert main.main(["board", "--md", "--tickets", str(tdir), "A-6"], env={}) == 0
+
+
+# --- tempo -----------------------------------------------------------------------------
+
+def _transcript(path, events):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for ts, cwd, branch, text in events:
+        rec = {"type": "user", "timestamp": ts, "cwd": cwd, "gitBranch": branch,
+               "message": {"content": text}}
+        lines.append(json.dumps(rec, separators=(",", ":")))
+    path.write_text("\n".join(lines) + "\n")
+
+
+def _local_iso(day, hhmm):
+    from datetime import UTC, datetime
+    t = datetime.fromisoformat(f"{day}T{hhmm}:00").astimezone()
+    return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def test_parse_duration_and_rounding():
+    assert main.parse_duration("1h30m") == 90
+    assert main.parse_duration("45m") == 45
+    assert main.parse_duration("1.5h") == 90
+    assert main.parse_duration("1x") is None
+    assert [main.round_quarter(m) for m in (3, 5, 22, 23, 61)] == [0, 15, 15, 30, 60]
+
+
+def test_tempo_splits_sessions_by_branch_and_hub_mentions(tmp_path):
+    home = tmp_path / "home"
+    proj = tmp_path / "claude" / "projects"
+    day = "2026-11-24"
+    work = str(home / "work" / "repo-AB-1")
+    hub = str(home / "aoa")
+    # ticket session 09:00-09:30 every 5 min; hub 10:00-10:20 talking about AB-2, then a break
+    _transcript(proj / "w" / "s1.jsonl",
+                [(_local_iso(day, f"09:{m:02d}"), work, "fix/AB-1", "x") for m in range(0, 31, 5)])
+    _transcript(proj / "h" / "s2.jsonl",
+                [(_local_iso(day, "10:00"), hub, "main", "look at AB-2 please")]
+                + [(_local_iso(day, f"10:{m:02d}"), hub, "main", "go on") for m in (5, 10, 15, 20)]
+                + [(_local_iso(day, "14:00"), hub, "main", "brief")])
+    from datetime import date
+    d = date.fromisoformat(day)
+    days, _ = main.collect_activity(tmp_path / "claude", d, d, [home / "work"], [home / "aoa"],
+                                        {"AB-1", "AB-2"}, "TIME-1")
+    got = {k: round(v["minutes"]) for k, v in days[day].items()}
+    assert got == {"AB-1": 35, "AB-2": 25, "TIME-1": 5}  # last event of each run counts 5 min
+
+
+def test_tempo_ignores_sessions_outside_roots(tmp_path):
+    proj = tmp_path / "claude" / "projects"
+    day = "2026-11-24"
+    _transcript(proj / "p" / "s.jsonl", [(_local_iso(day, "09:00"), str(tmp_path / "private"), "main", "x")])
+    from datetime import date
+    d = date.fromisoformat(day)
+    days, _ = main.collect_activity(tmp_path / "claude", d, d, [tmp_path / "work"], [tmp_path / "aoa"], set(), "hub")
+    assert days == {}
+
+
+def test_tempo_book_and_open_against_ledger(tmp_path, capsys):
+    home = tmp_path / "aoa"
+    (home / "tickets").mkdir(parents=True)
+    env = {"AOA_HOME": str(home), "AOA_TEMPO_ROOTS": str(tmp_path / "work"),
+           "CLAUDE_CONFIG_DIR": str(tmp_path / "claude")}
+    assert main.main(["tempo", "--book", "AB-1", "1h", "did", "it", "--date", "2026-11-24"], env) == 0
+    assert main.main(["tempo", "--book", "TIME-1", "30m", "--date", "2026-11-24"], env) == 0
+    assert main.read_ledger(home, "2026-11-24") == {"AB-1": 60, "TIME-1": 30}
+    text = (home / "tempo" / "2026-11.md").read_text()
+    assert "- 2026-11-24 AB-1 1h00m: did it\n" in text and "- 2026-11-24 TIME-1 30m\n" in text
+    assert main.main(["tempo", "--book", "AB-1", "1x"], env) == 2
+    act = {"AB-1": {"minutes": 95.0, "dirs": {"repo-AB-1"}}}
+    d = main.tempo_day("2026-11-24", act, None, [], {}, main.read_ledger(home, "2026-11-24"), {})
+    ab = next(e for e in d["entries"] if e["key"] == "AB-1")
+    assert (ab["draft"], ab["booked"], ab["open"]) == (90, 60, 30)
+
+
+def test_home_paths_of_either_mac_become_tilde():
+    assert main.home_path("/Users/alice/work/repo-AB-1") == "~/work/repo-AB-1"
+    assert main.home_path("/Users/bob/work/repo-AB-1") == "~/work/repo-AB-1"
+    assert main.home_path("~/work/repo-AB-1") == "~/work/repo-AB-1"
+    assert main.home_path("/var/www/site") == "/var/www/site"
+
+
+def test_a_workdir_noted_on_the_other_mac_is_found_here(tmp_path):
+    tdir = tmp_path / "tickets"
+    tdir.mkdir()
+    (tdir / "AB-1.notes.md").write_text("- 2026-12-01: session started in /Users/someone/work/repo-AB-1 on fix/AB-1\n")
+    row = main.ticket_row("AB-1", tdir, {})
+    assert row["workdir"] == "~/work/repo-AB-1"
+
+
+def test_resume_command_names_the_workdir_from_home(tmp_path):
+    wd = tmp_path / "work" / "repo-AB-1"
+    wd.mkdir(parents=True)
+    slug = main.re.sub(r"[^A-Za-z0-9]", "-", str(wd.resolve()))
+    logs = tmp_path / ".claude" / "projects" / slug
+    logs.mkdir(parents=True)
+    (logs / "abc-123.jsonl").write_text("{}\n")
+    assert main.resume_command(str(wd), tmp_path) == "cd ~/work/repo-AB-1 && claude --resume abc-123"

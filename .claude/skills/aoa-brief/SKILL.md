@@ -19,7 +19,7 @@ Repo root is the directory containing `main.py`. Run all commands from there.
 3. Never dispatch `ticket-planner` here. Planning is the user's call via `/aoa-ticket-planner KEY`. In the changes line name every ticket that needs it: `qual` UNPLANNED → "KEY has no plan, run /aoa-ticket-planner KEY"; in `changed`/`touched` or `notes_newer` true → "KEY changed/has new notes, run /aoa-ticket-planner KEY".
    What the quals mean (computed by the script, in this order): DONE closed in the notes · REPORTED newest `REPORT` is newer than the plan, next step = its `Next:` · UNPLANNED no `~/.aoa/tickets/KEY.md` · FEEDBACK review verdict OK · NO-REPO no repo in plan or notes · BLOCKED open questions in the plan · READY otherwise. Next step is a short human action, at most six words; commands live in the legend, not in the table.
 
-4. Tempo only when asked (`/aoa-brief tempo`, or the user says "with tempo" / "time"): dispatch the `reporter` agent (your own, not part of this repo; no such agent → say so and skip): "tempo entries since the last working day for these repos: <every distinct non-empty path in ~/.aoa/tickets/repos.md>". These are separate clones; the reporter handles each as its own repo. Print the reporter's table in the terminal after the brief summary; it never goes into the brief file. If `~/.aoa/briefs/tempo-open.md` exists, its days are still unbooked: include them as stated there.
+4. Tempo, always and cheap: `uv run main.py tempo --open` (local files only) lists days of the last two weeks with unbooked Claude time; add the dates of `~/.aoa/briefs/tempo-open.md` if it exists. Print one terminal line `Tempo open: <date> <open>, ...` (or `Tempo: all booked`); it never goes into the brief file. With `/aoa-brief tempo` (or "with tempo" / "time"): also follow `.claude/skills/aoa-tempo/SKILL.md` for the last working day (drafts as code blocks, booked picker).
 5. Write `~/.aoa/briefs/YYYY-MM-DD.md`:
    ```markdown
    # Brief YYYY-MM-DD
@@ -30,8 +30,8 @@ Repo root is the directory containing `main.py`. Run all commands from there.
    New: ... · Gone: KEY (+ last REPORT state, or "no report from ticket session") · Changed: KEY field old -> new (one line per change; description changes just say "description changed")
    or: Nothing changed.
 
-   | Key | Title | Status | Prio | Qual | Next step |
-   |---|---|---|---|---|---|
+   | Key | Title | Status | Prio | Qual | Done | Next step |
+   |---|---|---|---|---|---|---|
    (the table is the output of `uv run main.py board --md`, taken as printed; change only the cells step 2 told you to change. Keys link to Jira. TODO-N rows = items without a Jira ticket, numbered in order of adding, never reused; a TODO leaves the table when its notes get a `- YYYY-MM-DD: done (user).` line)
 
    Qual:
@@ -48,18 +48,18 @@ Repo root is the directory containing `main.py`. Run all commands from there.
    1. ...
 
    ## Sessions
-   (one code block; per row that has a `resume` value a comment line `# KEY  short title` and that `resume` line as given. Never invent an id.)
+   (one code block; at most the 3 most recently used sessions (session file mtime) among table rows that have a `resume` value: a comment line `# KEY  short title` and that `resume` line as given. Never list a ticket that is gone from Jira. Never invent an id.)
 
    ```
-6. Print to the terminal: the changes line, the table, the legend line, the count of UNPLANNED/FEEDBACK/READY/BLOCKED/NO-REPO, the Sessions code block, and the brief path. Nothing else.
+6. Print to the terminal: the changes line, the table, the legend line, the count of UNPLANNED/FEEDBACK/READY/BLOCKED/NO-REPO, the Sessions code block, the Tempo open line, and the brief path. Nothing else.
 
 ## Mode A with argument `tempo`
 
-Same as Mode A, with step 4 included. Tempo output is terminal only.
+Same as Mode A, with the drafts of step 4. Tempo output is terminal only.
 
 ## Mode B — argument `KEY: note`
 
-Notes are free text. Forms the planner understands specially: `repo: <path>` (which clone, may repeat), `base: <branch>` (branch the ticket branch off it), `branch: <branch>` (work directly on that branch, no new branch). Everything else is an answer or decision that overrides the ticket text.
+Notes are free text. Forms the planner understands specially: `repo: <path>` (which clone, may repeat), `base: <branch>` (branch the ticket branch off it), `branch: <branch>` (work directly on that branch, no new branch), `60% <what is missing>` (sets the Done column until the next REPORT; Done otherwise follows the report state: implemented 50, pushed 70, stage 90, live 95). Everything else is an answer or decision that overrides the ticket text.
 
 1. Append `- YYYY-MM-DD: <note>` to `~/.aoa/tickets/KEY.notes.md` (create if missing).
 2. Dispatch `ticket-planner` with `prepare KEY`.

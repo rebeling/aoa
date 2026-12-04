@@ -22,6 +22,7 @@ import shlex
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import urllib.error
 import urllib.request
@@ -179,11 +180,21 @@ def load_snapshot(path):
     return {k: v for k, v in snap.items() if not k.startswith(SKIP_PREFIX)} if isinstance(snap, dict) else {}
 
 
+def check_login(cfg):
+    """Raise when Jira does not accept the credentials (search then looks like 'no tickets')."""
+    try:
+        request(cfg, "/rest/api/2/myself", None)
+    except CliError as e:
+        raise CliError(f"Jira login not accepted ({e}); check JIRA_API_TOKEN. Snapshot kept.", 1) from e
+
+
 def sync(cfg, snapshot_path):
     """Compare current tickets with the stored snapshot; refresh it; return the diff."""
     path = Path(snapshot_path)
     old = load_snapshot(path)
     current = {r["key"]: r for r in my_tickets(cfg)}
+    if not current and old:
+        check_login(cfg)  # Jira answers an invalid token with an empty search, not an error
     diff = {"new": [], "gone": sorted(k for k in old if k not in current),
             "changed": [], "touched": [], "unchanged": []}
     new = {}
@@ -210,6 +221,8 @@ def sync(cfg, snapshot_path):
                 diff["touched"].append({"key": key, "new_comments": added,
                                         "last_comment": detail.get("last_comment")})
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        os.replace(path, path.with_name(path.stem + ".prev.json"))  # one step back, by hand if needed
     tmp = path.with_name(path.name + ".tmp")  # replace in one step: an interrupted run keeps the old snapshot
     tmp.write_text(json.dumps(new, indent=2, ensure_ascii=False))
     os.replace(tmp, path)
@@ -242,9 +255,13 @@ NOTE_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}): ?(.*)")
 # A ticket is closed by a note the user stands behind: "done (user).", "(user) Done.", "closed by user: …",
 # a "REPORT done" from the ticket session, or a line ending in "Status: done.". "Done: part one" does not count.
 CLOSED_RE = re.compile(r"^\(user\) (done|closed)\b|^(done|closed) (\(user|by user)|^REPORT done\b|\bstatus: done\.?$", re.I)
-PLAN_NEUTRAL_RE = re.compile(r"REPORT |session started ")  # notes that never call for a new plan
+PLAN_NEUTRAL_RE = re.compile(r"REPORT |session started |\d{1,3}%")  # notes that never call for a new plan
 QUAL_NEXT = {"UNPLANNED": "Plan it", "FEEDBACK": "Waiting for feedback",
              "READY": "Ready to implement", "NO-REPO": "Name the repo", "DONE": "Close it"}
+# Rough % of work done: from the newest REPORT state, else from the qual. A note "60% app part missing" overrides it until a newer REPORT.
+PROGRESS_REPORT = {"implemented": 50, "pushed": 70, "stage": 90, "live": 95, "done": 100}
+PROGRESS_QUAL = {"-": 0, "UNPLANNED": 0, "BLOCKED": 10, "NO-REPO": 10, "READY": 20, "FEEDBACK": 70, "DONE": 100}
+PROGRESS_RE = re.compile(r"(\d{1,3})%\s*(.*)")
 KEY_FILE_RE = re.compile(r"^([A-Z][A-Z0-9]*-(?:\d{4}-)?\d+)(\.notes|\.done|\.review)?\.md$")
 
 
@@ -284,13 +301,24 @@ def git_state(workdir):
     return state
 
 
+def home_path(path, home=None):
+    """A path under a home folder as `~/...`, whichever Mac wrote it (`/Users/alice/`, `/home/bob/`), so notes,
+    briefs and commands work on every machine that syncs ~/.aoa."""
+    path = str(path)
+    if home and (path + "/").startswith(str(home).rstrip("/") + "/"):
+        return "~" + path[len(str(home).rstrip("/")):]
+    return re.sub(r"^/(?:Users|home)/[^/]+(?=/|$)", "~", path)
+
+
 def resume_command(workdir, home):
-    """`cd <workdir> && claude --resume <id>` for the newest transcript of that workdir."""
+    """`cd ~/<workdir> && claude --resume <id>` for the newest transcript of that workdir on this machine."""
     slug = re.sub(r"[^A-Za-z0-9]", "-", str(Path(workdir).resolve()))
     logs = list((Path(home) / ".claude" / "projects" / slug).glob("*.jsonl"))
     if not logs:
         return None
-    return f"cd {shlex.quote(workdir)} && claude --resume {max(logs, key=lambda p: p.stat().st_mtime).stem}"
+    shown = home_path(workdir, home)
+    shown = "~/" + shlex.quote(shown[2:]) if shown.startswith("~/") else shlex.quote(shown)
+    return f"cd {shown} && claude --resume {max(logs, key=lambda p: p.stat().st_mtime).stem}"
 
 
 def ticket_row(key, tdir, snap):
@@ -304,7 +332,7 @@ def ticket_row(key, tdir, snap):
            "priority": jira.get("priority") or "", "url": jira.get("url") or "",
            "in_jira": key in snap, "plan": plan is not None, "planned": None, "questions": 0,
            "notes_newer": False, "report": None, "review": None, "repos": [], "workdir": None,
-           "git": None, "resume": None, "closed": False, "jira_key": None}
+           "git": None, "resume": None, "closed": False, "jira_key": None, "progress": None, "missing": ""}
     if plan:
         head = plan.splitlines()[0] if plan.strip() else ""
         m = re.match(r"# \[[^\]]+\]\(([^)]+)\): ?(.*)", head)
@@ -318,7 +346,7 @@ def ticket_row(key, tdir, snap):
         row["title"] = re.sub(rf"^{re.escape(key)}\s*[—:-]*\s*", "", note_title)
     if not row["title"] and entries:
         row["title"] = re.sub(r"^(added\.|\(user\)|REPORT \w+\.)\s*", "", entries[0][1].splitlines()[0])
-    session = False
+    session, hand = False, None
     for date, text in entries:
         first = text.splitlines()[0] if text else ""
         if CLOSED_RE.search(first):
@@ -333,14 +361,17 @@ def ticket_row(key, tdir, snap):
             row["repos"].append(m[1])
         m = re.search(r"session started in (\S+)", text)
         if m:
-            row["workdir"], session = m[1].rstrip(".,;)"), True
-        elif not session and (m := re.search(r"worktree (~?/\S+)", text)):
-            row["workdir"] = m[1].rstrip(".,;)")
+            row["workdir"], session = home_path(m[1].strip("`").rstrip(".,;)`")), True
+        elif not session and (m := re.search(r"worktree `?(~?/\S+)", text)):
+            row["workdir"] = home_path(m[1].rstrip(".,;)`"))
         m = re.match(r"REPORT (\w+)", text)
         if m:
             nxt = re.search(r"Next: (.+)", text)
             row["report"] = {"date": date, "state": m[1].lower(),
                              "next": nxt[1].strip().rstrip(".") if nxt else ""}
+            hand = None
+        elif m := PROGRESS_RE.match(first):
+            hand = (min(int(m[1]), 100), m[2].strip().rstrip("."))
     row["repos"] = [r for r in row["repos"] if not r.startswith("unknown")]
     if review:
         verdicts = re.findall(r"^## Verdict: (\w+)", review, re.M)
@@ -375,6 +406,12 @@ def ticket_row(key, tdir, snap):
     row["next"] = (rep["next"] if qual == "REPORTED" else
                    f"Clarify {row['questions']} questions" if qual == "BLOCKED" else
                    QUAL_NEXT.get(qual, ""))
+    if hand and not row["closed"]:
+        row["progress"], row["missing"] = hand
+    elif qual == "REPORTED":
+        row["progress"] = PROGRESS_REPORT.get(rep["state"])
+    else:
+        row["progress"] = PROGRESS_QUAL.get(qual)
     return row
 
 
@@ -392,7 +429,7 @@ def board(tdir, snapshot_path, keys=(), everything=False, home=None):
         target = by_key.get(todo["jira_key"])
         if target and (todo["plan"] or todo["report"]) and not target["plan"] and not target["report"]:
             for f in ("plan", "planned", "questions", "report", "review", "repos", "workdir",
-                      "qual", "next", "closed"):
+                      "qual", "next", "closed", "progress", "missing"):
                 target[f] = todo[f]
             target["files_under"] = todo["key"]
     if keys:
@@ -416,6 +453,12 @@ def short(text, n):
     return text if len(text) <= n else text[:n - 1].rstrip() + "…"
 
 
+def progress(r, n):
+    if r["progress"] is None:
+        return ""
+    return short(f"{r['progress']}% {r['missing']}".strip(), n)
+
+
 def format_board(rows):
     if not rows:
         return "No tickets."
@@ -426,20 +469,20 @@ def format_board(rows):
         return f"{g['dirty']} dirty" + (f", {g['unpushed']} unpushed" if g["unpushed"] else "")
     def report(r):
         return f"{r['report']['date'][5:]} {r['report']['state']}" if r["report"] else ""
-    table = [("KEY", "QUAL", "STATUS", "REPORT", "GIT", "NEXT", "TITLE")] + [
-        (r["key"], r["qual"], short(r["status"], 14), report(r), git(r),
+    table = [("KEY", "QUAL", "DONE", "STATUS", "REPORT", "GIT", "NEXT", "TITLE")] + [
+        (r["key"], r["qual"], progress(r, 30), short(r["status"], 14), report(r), git(r),
          short(r["next"], 44), short(r["title"], 50)) for r in rows]
-    widths = [max(len(row[i]) for row in table) for i in range(6)]
-    return "\n".join("  ".join(c.ljust(w) for c, w in zip(row, widths)) + "  " + row[6]
+    widths = [max(len(row[i]) for row in table) for i in range(7)]
+    return "\n".join("  ".join(c.ljust(w) for c, w in zip(row, widths)) + "  " + row[7]
                      for row in table)
 
 
 def format_board_md(rows):
-    lines = ["| Key | Title | Status | Prio | Qual | Next step |", "|---|---|---|---|---|---|"]
+    lines = ["| Key | Title | Status | Prio | Qual | Done | Next step |", "|---|---|---|---|---|---|---|"]
     for r in rows:
         key = f"[{r['key']}]({r['url']})" if r["url"] else r["key"]
         cells = [key, short(r["title"], 50), r["status"] or "—", r["priority"] or "—",
-                 r["qual"].replace("-", "—") if r["qual"] == "-" else r["qual"], r["next"]]
+                 r["qual"].replace("-", "—") if r["qual"] == "-" else r["qual"], progress(r, 40), r["next"]]
         lines.append("| " + " | ".join(c.replace("|", "/") for c in cells) + " |")
     return "\n".join(lines)
 
@@ -467,7 +510,7 @@ def format_wiki_tickets(rows, today, history=False):
         files = [n for n, has in (("plan", r["plan"]), ("notes", "last_note" in r),
                                   ("review " + str(r["review"]), r["review"])) if has]
         cells = [key, short(r["title"], 70), r["key"].split("-")[0], wiki_state(r),
-                 ", ".join(f"`{p.replace(str(Path.home()), '~')}`" for p in r["repos"]) or "—",
+                 ", ".join(f"`{home_path(p, Path.home())}`" for p in r["repos"]) or "—",
                  r["report"]["date"] if r["report"] else r.get("last_note", "—"),
                  short(r["next"], 80) if not r["closed"] else "—", ", ".join(files)]
         lines.append("| " + " | ".join(c.replace("|", "/") for c in cells) + " |")
@@ -508,6 +551,344 @@ def format_issue(i):
         f"\n## {c['author']} ({c['created'][:16].replace('T', ' ')}, #{c['id']})\n{c['body']}"
         for c in i.get("comments", [])
     ])
+
+
+# --- tempo: draft time entries from local evidence, ledger of what is booked -------------
+
+KEY_RE = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
+LEDGER_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}) (\S+) ([0-9.hm]+):?(?: (.*))?$")
+IDLE_MIN = 15      # a longer gap between two session events counts as a break
+LONE_MIN = 5       # an event after a break counts this long
+STICKY_MIN = 45    # a key mentioned in a prompt holds for this long after its last mention
+
+
+def parse_duration(text):
+    """'1h30m', '45m', '2h', '1.5h' → minutes; None if not a duration."""
+    m = re.fullmatch(r"(?:(\d+(?:\.\d+)?)h)?(?:(\d+)m)?", text.strip().lower())
+    if not m or not any(m.groups()):
+        return None
+    return round(float(m[1] or 0) * 60) + int(m[2] or 0)
+
+
+def fmt_min(minutes):
+    h, m = divmod(int(minutes), 60)
+    return f"{h}h{m:02d}m" if h else f"{m}m"
+
+
+def round_quarter(minutes):
+    """Tempo-ready: nearest 15 minutes, at least 15 once there are 5 minutes of work."""
+    return 0 if minutes < 5 else max(15, int((minutes + 7.5) // 15) * 15)
+
+
+def repo_paths(tdir):
+    """Clone paths from the table in repos.md."""
+    try:
+        text = (Path(tdir) / "repos.md").read_text()
+    except OSError:
+        return []
+    paths = []
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) > 1 and cells[1][:1] in "~/":
+            paths.append(Path(cells[1]).expanduser())
+    return paths
+
+
+def known_keys(tdir, snap):
+    keys = set(snap)
+    for f in Path(tdir).glob("*.md"):
+        m = KEY_FILE_RE.match(f.name)
+        if m:
+            keys.add(m[1])
+    return keys
+
+
+def prompt_text(rec):
+    """Text a human typed (also slash-command arguments); '' for tool results and meta lines."""
+    if rec.get("type") != "user" or rec.get("isMeta") or rec.get("toolUseResult") is not None:
+        return ""
+    c = rec.get("message", {}).get("content")
+    if isinstance(c, list):
+        c = " ".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
+    return c if isinstance(c, str) else ""
+
+
+def local_path(cwd):
+    """Transcripts copied from another machine keep that machine's home; map it to this one."""
+    m = re.match(r"^/(?:Users|home)/[^/]+(/.*)?$", cwd)
+    return Path.home() / m[1].lstrip("/") if m and m[1] else Path(cwd)
+
+
+def session_label(cwd, branch, hub_dirs, default):
+    """Ticket key from branch or worktree name; else the hub default; else '?<folder>'."""
+    for text in (branch or "", Path(cwd).name):
+        m = KEY_RE.search(text)
+        if m:
+            return m[1]
+    p = Path(cwd)
+    if any(p == h or h in p.parents for h in hub_dirs):
+        return default
+    return f"?{p.name}"
+
+
+def session_activity(path, lo, hi, roots, hub_dirs, keys, default):
+    """[(start, end, label, cwd)] in epoch seconds for one transcript, limited to lo..hi."""
+    events = []  # (t, label, cwd)
+    sticky, sticky_until = None, 0.0
+    with open(path, errors="ignore") as fh:
+        for line in fh:
+            i = line.find('"timestamp":"')
+            if i < 0:
+                continue
+            ts = line[i + 13:i + 37]
+            if not (lo <= ts < hi):
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("type") not in ("user", "assistant") or rec.get("isSidechain") or not rec.get("cwd"):
+                continue
+            cwd = local_path(rec["cwd"])
+            hub = cwd.name in {h.name for h in hub_dirs}
+            if not hub and not any(cwd == r or r in cwd.parents for r in roots):
+                continue
+            t = datetime.fromisoformat(rec["timestamp"]).timestamp()
+            mentioned = {k for k in KEY_RE.findall(prompt_text(rec)) if k in keys}
+            if len(mentioned) == 1:
+                sticky, sticky_until = mentioned.pop(), t + STICKY_MIN * 60
+            label = default if hub else session_label(cwd, rec.get("gitBranch"), hub_dirs, default)
+            if (label == default or label.startswith("?")) and sticky and t <= sticky_until:
+                label = sticky
+            events.append((t, label, str(cwd)))
+    events.sort()
+    spans = []
+    for n, (t, label, cwd) in enumerate(events):
+        nxt = events[n + 1][0] if n + 1 < len(events) else None
+        end = nxt if nxt is not None and nxt - t <= IDLE_MIN * 60 else t + LONE_MIN * 60
+        spans.append((t, end, label, cwd))
+    return spans
+
+
+def collect_activity(claude_home, first, last, roots, hub_dirs, keys, default):
+    """{day: {label: {"minutes": float, "dirs": set}}} and {day: (first, last) epoch} from all transcripts."""
+    start = datetime.combine(first, datetime.min.time()).astimezone()
+    end = datetime.combine(last + timedelta(days=1), datetime.min.time()).astimezone()
+    lo = start.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+    hi = end.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+    minutes = {}  # epoch minute → {label: cwd}
+    for f in Path(claude_home, "projects").glob("*/*.jsonl"):
+        if f.stat().st_mtime < start.timestamp():
+            continue
+        for s, e, label, cwd in session_activity(f, lo, hi, roots, hub_dirs, keys, default):
+            for mnt in range(int(s // 60), int(e // 60) + (e % 60 > 0)):
+                minutes.setdefault(mnt, {})[label] = cwd
+    days, spans = {}, {}
+    for mnt, labels in minutes.items():
+        t = mnt * 60
+        if not (start.timestamp() <= t < end.timestamp()):
+            continue
+        day = datetime.fromtimestamp(t).date().isoformat()
+        a, b = spans.get(day, (t, t))
+        spans[day] = (min(a, t), max(b, t + 60))
+        for label, cwd in labels.items():  # parallel sessions share the minute
+            slot = days.setdefault(day, {}).setdefault(label, {"minutes": 0.0, "dirs": set()})
+            slot["minutes"] += 1 / len(labels)
+            slot["dirs"].add(Path(cwd).name)
+    return days, spans
+
+
+def day_commits(paths, day):
+    """[(label, hash, time, subject)] of the user's own commits on that day, deduplicated across clones."""
+    seen, out = set(), []
+    for p in paths:
+        if not (p / ".git").exists():
+            continue
+        email = subprocess.run(["git", "-C", str(p), "config", "user.email"],
+                               capture_output=True, text=True, check=False).stdout.strip()
+        r = subprocess.run(["git", "-C", str(p), "log", "--all", "--source", f"--author={email}",
+                            f"--since={day} 00:00", f"--until={day} 23:59:59",
+                            "--date=format-local:%H:%M", "--format=%h%x09%ad%x09%S%x09%s"],
+                           capture_output=True, text=True, check=False)
+        for line in r.stdout.splitlines():
+            h, at, ref, subject = (line.split("\t", 3) + ["", "", ""])[:4]
+            if h in seen:
+                continue
+            seen.add(h)
+            m = KEY_RE.search(subject) or KEY_RE.search(ref)
+            out.append((m[1] if m else f"?{p.name}", h, at, subject))
+    return out
+
+
+def day_reports(tdir, day):
+    """{key: [what, ...]} from `REPORT` notes dated that day."""
+    out = {}
+    for f in Path(tdir).glob("*.notes.md"):
+        key = f.name[:-len(".notes.md")]
+        for date, text in parse_notes(f.read_text(errors="ignore"))[1]:
+            m = re.match(r"REPORT (\w+)\.\s*(.*?)(?:\s+Branch |\s+Tests |\s+Next:|\n|$)", text)
+            if date == day and m:
+                what = re.split(r"(?<=[a-z0-9)])\. ", m[2])[0].rstrip(".")  # first sentence
+                out.setdefault(key, []).append(f"{m[1]}: {what}" if what else m[1])
+    return out
+
+
+def plan_titles(tdir):
+    """{key: title} from the first heading of plan or notes files (covers closed and TODO keys)."""
+    out = {}
+    for f in sorted(Path(tdir).glob("*.md"), key=lambda f: ".notes" in f.name):
+        m = KEY_FILE_RE.match(f.name)
+        if not m or m[2] not in (None, ".notes") or m[1] in out:
+            continue
+        with f.open(errors="ignore") as fh:
+            head = fh.readline()
+        if head.startswith("# "):
+            title = re.sub(r"^\[?[A-Z][A-Z0-9]*-\d+\]?(\([^)]*\))?\s*[:—-]*\s*", "", head[2:].strip())
+            if title:
+                out[m[1]] = title
+    return out
+
+
+def ledger_path(home, day):
+    return Path(home) / "tempo" / f"{day[:7]}.md"
+
+
+def read_ledger(home, day):
+    """{key: minutes} booked on that day."""
+    booked = {}
+    try:
+        lines = ledger_path(home, day).read_text().splitlines()
+    except OSError:
+        return booked
+    for line in lines:
+        m = LEDGER_RE.match(line)
+        if m and m[1] == day and parse_duration(m[3]) is not None:
+            booked[m[2]] = booked.get(m[2], 0) + parse_duration(m[3])
+    return booked
+
+
+def book(home, day, key, duration, text):
+    minutes = parse_duration(duration)
+    if minutes is None:
+        raise CliError(f"Not a duration: {duration} (use 1h30m, 45m, 2h)", 2)
+    path = ledger_path(home, day)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    head = "" if path.exists() else f"# Tempo {day[:7]}\n\nBooked entries, one per line. Written by `main.py tempo --book`.\n\n"
+    line = f"- {day} {key} {fmt_min(minutes)}: {text}".rstrip(": ") + "\n"
+    with path.open("a") as fh:
+        fh.write(head + line)
+    return line.strip()
+
+
+def tempo_day(day, act, span, commits, reports, booked, titles):
+    """Entries for one day, biggest first."""
+    labels = set(act) | {c[0] for c in commits} | set(reports) | set(booked)
+    entries = []
+    for label in labels:
+        minutes = act.get(label, {}).get("minutes", 0.0)
+        mine = [c for c in commits if c[0] == label]
+        if reports.get(label):
+            text = "; ".join(dict.fromkeys(reports[label]))
+        elif mine:
+            text = "; ".join(dict.fromkeys(re.sub(rf"^{re.escape(label)}:?\s*", "", c[3]) for c in mine))
+        else:
+            text = titles.get(label, "")
+        text = short(text, 100)
+        draft = round_quarter(minutes)
+        entries.append({
+            "key": label, "minutes": round(minutes), "draft": draft,
+            "booked": booked.get(label, 0), "open": max(0, draft - booked.get(label, 0)),
+            "text": text, "jira": not label.startswith(("?", "TODO-")) and label != "hub",
+            "dirs": sorted(act.get(label, {}).get("dirs", ())),
+            "commits": [f"{c[2]} {c[1]} {c[3]}" for c in mine],
+            "reports": reports.get(label, []),
+        })
+    entries.sort(key=lambda e: (-e["draft"], e["key"]))
+    active = sum(v["minutes"] for v in act.values())
+    return {
+        "date": day, "active": round(active),
+        "span": [datetime.fromtimestamp(span[0]).strftime("%H:%M"),
+                 datetime.fromtimestamp(span[1] - 60).strftime("%H:%M")] if span else None,
+        "booked": sum(booked.values()), "open": sum(e["open"] for e in entries), "entries": entries,
+    }
+
+
+def format_tempo(d):
+    span = f" ({d['span'][0]}–{d['span'][1]})" if d["span"] else ""
+    out = [(f"Tempo {d['date']} · Claude active {fmt_min(d['active'])}{span} · "
+            f"booked {fmt_min(d['booked'])} · open {fmt_min(d['open'])}"),
+           "Time outside Claude sessions (meetings, calls) is not in here; add it yourself.", ""]
+    for e in d["entries"]:
+        if not e["draft"] and not e["booked"] and not e["commits"]:
+            continue
+        mark = "" if e["jira"] else "   <- no Jira key, map it"
+        state = f"   [booked {fmt_min(e['booked'])}]" if e["booked"] else ""
+        out.append(f"{d['date']}  {e['key']}  {fmt_min(e['draft'])}  {e['text']}{state}{mark}")
+        src = []
+        if e["dirs"]:
+            src.append(f"{fmt_min(e['minutes'])} in {', '.join(e['dirs'])}")
+        if e["commits"]:
+            src.append(f"{len(e['commits'])} commit(s)")
+        if e["reports"]:
+            src.append("report")
+        if src:
+            out.append(f"    from: {' · '.join(src)}")
+    out += ["", 'Booked one? main.py tempo --book KEY 1h15m "text" --date ' + d["date"]]
+    return "\n".join(out)
+
+
+def run_tempo(args, env):
+    home = aoa_home(env)
+    tdir = Path(args.tickets)
+    today = datetime.now().date()
+    if args.book:
+        day = resolve_day(args.date or "today", today)
+        key, duration, *text = args.book
+        print(book(home, day, key, duration, " ".join(text)))
+        return 0
+    snap = load_snapshot(tdir / "snapshot.json")
+    titles = plan_titles(tdir)
+    titles.update({k: v["summary"] for k, v in snap.items() if v.get("summary")})
+    hub_dirs = [Path(__file__).resolve().parent, home.resolve()]
+    paths = repo_paths(tdir)
+    roots = ([Path(r).expanduser() for r in env["AOA_TEMPO_ROOTS"].split(":") if r]
+             if env.get("AOA_TEMPO_ROOTS") else sorted({p.parent for p in paths}) + hub_dirs)
+    default = env.get("AOA_TEMPO_DEFAULT") or "hub"
+    keys = known_keys(tdir, snap)
+    claude_home = Path(env.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    if args.open is not None:
+        last = today - timedelta(days=1)
+        first = last - timedelta(days=args.open - 1)
+        days, spans = collect_activity(claude_home, first, last, roots, hub_dirs, keys, default)
+        rows = []
+        for day in sorted(days):
+            d = tempo_day(day, days[day], spans.get(day), [], {}, read_ledger(home, day), titles)
+            if d["open"] >= 15:
+                rows.append({k: d[k] for k in ("date", "active", "booked", "open")})
+        if args.json:
+            print(json.dumps(rows))
+        else:
+            print("\n".join(f"{r['date']}  active {fmt_min(r['active'])} · booked {fmt_min(r['booked'])} · "
+                            f"open {fmt_min(r['open'])}" for r in rows) or "No open tempo days.")
+        return 0
+    day = resolve_day(args.date or "today", today)
+    d0 = datetime.fromisoformat(day).date()
+    days, spans = collect_activity(claude_home, d0, d0, roots, hub_dirs, keys, default)
+    d = tempo_day(day, days.get(day, {}), spans.get(day), day_commits(paths, day),
+                  day_reports(tdir, day), read_ledger(home, day), titles)
+    print(json.dumps(d, ensure_ascii=False) if args.json else format_tempo(d))
+    return 0
+
+
+def resolve_day(text, today):
+    if text in ("today", "yesterday"):
+        return (today - timedelta(days=text == "yesterday")).isoformat()
+    if text.startswith("-") and text[1:].isdigit():
+        return (today - timedelta(days=int(text[1:]))).isoformat()
+    try:
+        return datetime.fromisoformat(text).date().isoformat()
+    except ValueError:
+        raise CliError(f"Not a date: {text} (YYYY-MM-DD, today, yesterday, -N)", 2) from None
 
 
 def run_board(args, env):
@@ -576,9 +957,23 @@ def main(argv=None, env=None):
     p.add_argument("--watch", type=int, metavar="SECONDS", help="redraw every SECONDS (min 60 with --sync)")
     p.add_argument("--wiki", action="store_true", help="write wiki/tickets.md from all keys")
     p.add_argument("--tickets", default=str(tickets_dir))
+    p = sub.add_parser("tempo", help="draft Tempo entries for a day from sessions, commits, reports (no Jira call)")
+    p.add_argument("date", nargs="?", help="YYYY-MM-DD, today (default), yesterday, -N")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--open", type=int, nargs="?", const=14, metavar="DAYS",
+                   help="days before today with unbooked time (default 14)")
+    p.add_argument("--book", nargs="+", metavar="KEY DURATION [TEXT]",
+                   help="record a booked entry in ~/.aoa/tempo/YYYY-MM.md (local only)")
+    p.add_argument("--date", dest="book_date", help=argparse.SUPPRESS)
+    p.add_argument("--tickets", default=str(tickets_dir))
     args = parser.parse_args(argv)
 
     try:
+        if args.cmd == "tempo":
+            if args.book and len(args.book) < 2:
+                raise CliError("--book needs KEY DURATION [TEXT]", 2)
+            args.date = args.book_date or args.date
+            return run_tempo(args, env)
         if args.cmd == "board":
             try:
                 return run_board(args, env)
