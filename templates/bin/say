@@ -1,0 +1,30 @@
+#!/bin/bash
+# Hand a text for Slack, Jira or mail to the user without terminal line breaks.
+# usage: say <name> < text     save as ~/.aoa/outbox/<date>-<name>.txt and copy to clipboard
+#        say --again [name]    print the newest saved text (whose file name contains <name>) and copy it
+#        say --list            the ten newest saved texts
+set -euo pipefail
+out="${AOA_HOME:-$HOME/.aoa}/outbox"
+mkdir -p "$out"
+
+case "${1:-}" in
+  --list)
+    ls -t "$out" | head -10
+    exit 0 ;;
+  --again)
+    file=$(ls -t "$out"/*"${2:-}"*.txt 2>/dev/null | head -1 || true)
+    [ -n "$file" ] || { echo "say: no saved text matches '${2:-}'" >&2; exit 1; } ;;
+  ""|-*)
+    echo "usage: say <name> < text | say --again [name] | say --list" >&2
+    exit 2 ;;
+  *)
+    name=$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '-')
+    file="$out/$(date +%Y-%m-%d-%H%M)-$name.txt"
+    cat > "$file"
+    [ -s "$file" ] || { rm -f "$file"; echo "say: no text on stdin" >&2; exit 1; } ;;
+esac
+
+# Clipboard gets the text without a trailing newline.
+printf '%s' "$(cat "$file")" | pbcopy
+[ "${1:-}" = "--again" ] && cat "$file" && echo
+echo "copied, $(wc -w < "$file" | tr -d ' ') words: ${file/#$HOME/~}"

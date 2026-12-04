@@ -43,6 +43,13 @@ for skill in aoa-report aoa-tempo aoa-wiki; do
   fi
 done
 
+# Rules for texts sent to other people, and the helpers that hand them over without terminal line breaks.
+mkdir -p "$home/bin"
+for f in writing.md global.md wiki/build_arch.py bin/say bin/clipfix.swift bin/clipfix-install; do
+  [ -e "$home/$f" ] || cp "$repo/templates/$f" "$home/$f"
+done
+chmod +x "$home/bin/say" "$home/bin/clipfix-install"
+
 # Rules for every project (your own file, e.g. how texts for other people are written): import it globally.
 if [ -f "$home/global.md" ]; then
   case "$home" in "$HOME"/*) import="@~${home#"$HOME"}/global.md" ;; *) import="@$home/global.md" ;; esac
@@ -51,3 +58,4 @@ fi
 
 echo "private data: $home"
 echo "next: uv sync && uv run main.py board"
+[ "$(uname)" = Darwin ] && echo "optional (macOS): $home/bin/clipfix-install cleans texts you copy out of the terminal"
