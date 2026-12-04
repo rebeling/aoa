@@ -11,7 +11,7 @@ Needs [Claude Code](https://docs.claude.com/en/docs/claude-code), [uv](https://d
 ```sh
 git clone https://github.com/rebeling/aoa.git ~/Desktop/aoa
 cd ~/Desktop/aoa
-./setup.sh            # creates ~/.aoa, the memory setting and the global /aoa-report, /aoa-tempo and /aoa-wiki skills, the import of ~/.aoa/global.md if you have one
+./setup.sh            # creates ~/.aoa, the memory setting and the `aoa` command, the global /aoa-report, /aoa-tempo, /aoa-wiki and /aoa-brief-list skills, the import of ~/.aoa/global.md if you have one
 $EDITOR ~/.aoa/.env   # JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN
 claude                # then type /aoa-brief
 ```
@@ -71,6 +71,16 @@ never in commits, merge requests, branch names or Jira comments. A notes line `-
 
 Also: `/aoa-error <pasted log>` finds the cause of a prod error read-only and suggests a fix (never fixes);
 `/aoa-wiki <question>` answers from the wiki, `/aoa-wiki ingest` updates it.
+
+## The brief while you work
+
+The brief belongs to the hub session, but you need it in the middle of ticket work too. Three ways that do not disturb the ticket session:
+
+```sh
+aoa board                    # any terminal: current state of every ticket, no Jira call
+aoa board --sync --watch 300 # a tab that stays open and redraws
+/aoa-brief-list              # inside any Claude session: this morning's list again
+```
 
 ## Jumping back in
 

@@ -32,9 +32,9 @@ if "autoMemoryDirectory" not in d:
     p.write_text(json.dumps(d, indent=2) + "\n")
 PY
 
-# /aoa-report, /aoa-tempo and /aoa-wiki must work from ticket sessions in other repos.
+# These skills must work from ticket sessions in other repos.
 mkdir -p "$HOME/.claude/skills"
-for skill in aoa-report aoa-tempo aoa-wiki; do
+for skill in aoa-report aoa-tempo aoa-wiki aoa-brief-list; do
   link="$HOME/.claude/skills/$skill"
   if [ -L "$link" ] || [ ! -e "$link" ]; then
     ln -sfn "$repo/.claude/skills/$skill" "$link"
@@ -42,6 +42,14 @@ for skill in aoa-report aoa-tempo aoa-wiki; do
     echo "kept $link: it is a real folder, not a link. Remove it yourself if /$skill should come from this repo."
   fi
 done
+
+# `aoa board`, `aoa sessions KEY` from any folder and any terminal tab.
+mkdir -p "$HOME/.local/bin"
+if [ ! -e "$HOME/.local/bin/aoa" ]; then
+  printf '#!/bin/sh\nexec uv run --quiet --project "%s" "%s/main.py" "$@"\n' "$repo" "$repo" > "$HOME/.local/bin/aoa"
+  chmod +x "$HOME/.local/bin/aoa"
+  case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "add ~/.local/bin to your PATH to use the aoa command" ;; esac
+fi
 
 # Rules for texts sent to other people, and the helpers that hand them over without terminal line breaks.
 mkdir -p "$home/bin"
