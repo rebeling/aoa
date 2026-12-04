@@ -58,7 +58,12 @@ def main() -> None:
         projects[name] = sorted(members)
 
     order = [plain(re.sub(r"^\d+\.\s*", "", l)) for l in text.split("## Release order", 1)[1].splitlines() if re.match(r"\d+\.", l)]
-    data = {"nodes": nodes, "edges": edges, "projects": projects, "order": order}
+    code = []  # dependencies read from the manifests on GitLab, if build_gitlab.py has run
+    if (WIKI / "gitlab.json").is_file():
+        gl = json.loads((WIKI / "gitlab.json").read_text())
+        code = [{"from": e["from_label"], "to": e["to_label"], "label": e["how"], "note": "", "watch": "",
+                 "how": f"Requires it through {e['how']} (default branch, read {gl['built']})"} for e in gl["edges"]]
+    data = {"nodes": nodes, "edges": edges, "projects": projects, "order": order, "code": code}
     OUT.write_text(PAGE.replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("</", "<\\/")))
     print(f"{str(OUT).replace(str(Path.home()), '~')}: {len(nodes)} systems, {len(edges)} connections, {len(projects)} projects")
 
@@ -85,7 +90,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;v
 th{color:var(--mut);font-weight:600}td.a{white-space:nowrap;font-weight:600}.wrap{overflow-x:auto}
 </style></head><body><main>
 <h1>Architecture map</h1>
-<p class="sub">Who talks to whom. An arrow A → B means: A calls or reads B, so a change in B can break A. Built from <code>wiki/connections.md</code>.</p>
+<p class="sub">Who talks to whom. An arrow A → B means: A calls or reads B, so a change in B can break A. Built from <code>wiki/connections.md</code>; the "Code (GitLab)" view shows what each project's manifest requires.</p>
 <div class="tabs" id="tabs"></div>
 <div id="graph"></div>
 <p class="legend">Boxes: our repos. <b>Rounded, coloured border</b>: systems we do not own.</p>
@@ -99,19 +104,22 @@ const D = __DATA__;
 const dark = matchMedia('(prefers-color-scheme: dark)').matches;
 mermaid.initialize({startOnLoad:false, theme: dark ? 'dark' : 'neutral', securityLevel:'strict', flowchart:{useMaxWidth:false, curve:'basis'}});
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const id = n => 'n' + Object.keys(D.nodes).indexOf(n);
+const ids = new Map();
+const id = n => { if (!ids.has(n)) ids.set(n, 'n' + ids.size); return ids.get(n); };
+const CODE = 'Code (GitLab)';
 const lab = s => s.replace(/["\[\]{}|<>`]/g, ' ').replace(/\s+/g, ' ').trim();
 let view = 'All';
 
 function edgesFor(v){
   if (v === 'All') return D.edges;
+  if (v === CODE) return D.code;
   const m = new Set(D.projects[v] || []);
   return D.edges.filter(e => m.has(e.from) || m.has(e.to) || e.from === v);
 }
 async function draw(){
   const es = edgesFor(view), used = new Set(es.flatMap(e => [e.from, e.to]));
   let g = 'flowchart LR\n';
-  for (const n of used) g += D.nodes[n] ? `  ${id(n)}["${lab(n)}"]\n` : `  ${id(n)}(["${lab(n)}"]):::ext\n`;
+  for (const n of used) g += (D.nodes[n] || view === CODE) ? `  ${id(n)}["${lab(n)}"]\n` : `  ${id(n)}(["${lab(n)}"]):::ext\n`;
   for (const e of es) g += `  ${id(e.from)} -->|"${lab(e.label)}"| ${id(e.to)}\n`;
   g += `  classDef ext stroke:${dark ? '#e0a84a' : '#8a5a00'},stroke-width:2px\n`;
   const {svg} = await mermaid.render('g' + Date.now(), g);
@@ -134,7 +142,7 @@ function facts(){
     card('Not ours, but we need it', ext.map(esc));
   document.getElementById('order').innerHTML = D.order.map(o => `<li>${esc(o)}</li>`).join('');
 }
-document.getElementById('tabs').innerHTML = ['All', ...Object.keys(D.projects)].map(p => `<button>${esc(p)}</button>`).join('');
+document.getElementById('tabs').innerHTML = ['All', ...Object.keys(D.projects), ...(D.code.length ? [CODE] : [])].map(p => `<button>${esc(p)}</button>`).join('');
 document.getElementById('tabs').addEventListener('click', e => { if (e.target.tagName === 'BUTTON'){ view = e.target.textContent; draw(); } });
 facts(); draw();
 </script></body></html>

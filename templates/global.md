@@ -14,6 +14,10 @@ Use the repo's `make` targets when one exists for the step, not the raw command 
 
 GitLab pipelines and merge requests: read them with `glab` (`glab ci status`, `glab ci view`, `glab mr view`) instead of asking the user to paste the result. Read only; no retry, cancel, merge or approve unless the user asks.
 
+# Long jobs
+
+Before starting something that runs longer than about a minute (import, build, test suite, agent, server job), say in one line what it is, roughly how long, and how the user can look at it. When it ends, say the result first. The status line shows the current step on its own; `~/.aoa/bin/now` lists what every session is doing.
+
 # Saving a memory
 
 Before saving a memory (a correction, a preference, a fact to keep), ask the user once with a picker: **global or local?**

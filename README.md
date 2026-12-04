@@ -110,6 +110,10 @@ Copying a text out of the terminal adds indents and line breaks. Two helpers in 
 
 `uv run ~/.aoa/wiki/build_arch.py` draws `~/.aoa/arch.html` from the tables in `~/.aoa/wiki/connections.md`: who calls whom, one view per project, the systems most others depend on, the release order. `/aoa-wiki ingest` rebuilds it with the other generators.
 
+## GitLab inventory
+
+`uv run ~/.aoa/wiki/build_gitlab.py` reads every GitLab project you are a member of through `glab` (a `read_api` token is enough) and writes `~/.aoa/wiki/gitlab.md`: stack, last activity, CI, local clone, and which of your own packages each project requires, taken from `composer.json`, `package.json`, `pyproject.toml` and `requirements.txt` on the default branch. The table "own packages and who requires them" answers "what does a change in module X reach". The architecture map shows the same as the view "Code (GitLab)". Answers are cached per project, so a second run only asks for what changed.
+
 ## Principles
 
 - **Simple.** Markdown files and one small Python CLI on the standard library. Every agent has one job.
