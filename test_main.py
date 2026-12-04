@@ -773,3 +773,36 @@ def test_sessions_key_shows_only_matching_prompts_of_other_sessions(tmp_path, ca
     assert main.main(["sessions", "AB-1"], {"AOA_HOME": str(home), "CLAUDE_CONFIG_DIR": str(claude)}) == 0
     out = capsys.readouterr().out
     assert "and what about AB-1" in out and "AB-2 first" not in out and "last answer" not in out
+
+
+LOGINS = """# Logins
+
+| Name | Env | URL | Server (ssh) | Command | Note |
+|---|---|---|---|---|---|
+| shop portal | dev | https://shop.dev.example.com | root@dev.example.com | `docker exec $(docker ps --format '{{.Names}}' \\| grep -m1 php) drush uli` | no roles |
+| shop portal | live | https://shop.example.com | root@10.0.0.5 | `cd /var/www/shop && vendor/bin/drush uli --uri=https://shop.example.com` | |
+| shop api | dev | https://api.dev.example.com/login | | | |
+"""
+
+
+def test_login_finds_the_row_and_builds_the_link(tmp_path, capsys, monkeypatch):
+    (tmp_path / "logins.md").write_text(LOGINS)
+    rows = main.read_logins(tmp_path / "logins.md")
+    assert [r["env"] for r in rows] == ["dev", "live", "dev"] and "| grep -m1 php" in rows[0]["command"]
+    assert [r["env"] for r in main.match_logins(rows, ["portal"])] == ["dev", "live"]
+    assert main.match_logins(rows, ["shop", "portal", "dev"])[0]["url"] == "https://shop.dev.example.com"
+    calls = []
+
+    def fake(cmd, **kw):
+        calls.append(cmd)
+        return type("R", (), {"stdout": "http://default/user/reset/1/170/abc/login\n", "stderr": ""})()
+    assert main.login_link(rows[0], run=fake) == "https://shop.dev.example.com/user/reset/1/170/abc/login"
+    assert calls[0][:1] == ["ssh"] and calls[0][-2] == "root@dev.example.com"
+    assert main.login_link(rows[2], run=fake) == "https://api.dev.example.com/login" and len(calls) == 1
+    env = {"AOA_HOME": str(tmp_path)}
+    assert main.main(["login", "api", "--no-open"], env) == 0
+    assert capsys.readouterr().out.strip() == "shop api dev: https://api.dev.example.com/login"
+    assert main.main(["login", "portal", "--no-open"], env) == 1
+    assert "Several match" in capsys.readouterr().err
+    assert main.main(["login"], env) == 0
+    assert "shop portal live  https://shop.example.com  (link by command)" in capsys.readouterr().out

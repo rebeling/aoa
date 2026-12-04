@@ -11,6 +11,7 @@ or from $AOA_HOME/.env (shell wins). See .env.example.
     uv run main.py board [KEY...] [--json|--md] [--sync] [--watch SECONDS] [--wiki]   # offline status from ~/.aoa/tickets
     uv run main.py tempo [date] [--open] [--book KEY DURATION [TEXT]]                  # Tempo drafts from sessions, commits, reports
     uv run main.py sessions [KEY] [--grep REGEX] [--days N] [--archive] [--json]       # what earlier Claude sessions were about
+    uv run main.py login WORDS... [--list] [--no-open]                                 # login link for a system in ~/.aoa/logins.md
     uv run main.py comment KEY "text"      # the only write; "-" reads text from stdin
 """
 
@@ -1018,6 +1019,80 @@ def run_sessions(args, env):
     return 0
 
 
+LIVE_ENVS = {"live", "prod", "production"}
+
+
+def read_logins(path):
+    """Rows of the table in logins.md: name, env, url, server, command, note."""
+    try:
+        text = Path(path).read_text()
+    except OSError:
+        return []
+    rows = []
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip().strip("`").replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if len(cells) < 5 or cells[0].lower() == "name" or set(cells[0]) <= {"-", ":", " "}:
+            continue
+        cells += [""] * (6 - len(cells))
+        rows.append(dict(zip(("name", "env", "url", "server", "command", "note"), cells)))
+    return rows
+
+
+def match_logins(rows, words):
+    """Rows where every word is part of name, env or URL; a row whose name and env equal the words wins."""
+    words = [w.lower() for w in words]
+    hits = [r for r in rows if all(w in f"{r['name']} {r['env']} {r['url']}".lower() for w in words)]
+    exact = [r for r in hits if sorted(f"{r['name']} {r['env']}".lower().split()) == sorted(words)]
+    return exact or hits
+
+
+def login_link(row, run=subprocess.run):
+    """The one-time link the row's command prints on its server, or the plain URL when it has no command."""
+    if not row["command"]:
+        return row["url"]
+    cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", row["server"], row["command"]] if row["server"] \
+        else ["sh", "-c", row["command"]]
+    try:
+        r = run(cmd, capture_output=True, text=True, timeout=45, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise CliError(f"{row['name']} {row['env']}: {e}", 1)
+    m = re.search(r"https?://\S+", r.stdout)
+    if not m:
+        raise CliError(f"{row['name']} {row['env']}: no link in the answer of {row['server'] or 'the command'}.\n"
+                       f"{(r.stderr or r.stdout).strip()[-400:]}", 1)
+    link = m[0]
+    if row["url"]:  # drush without a base URL prints http://default/...
+        link = re.sub(r"^https?://(?:default|localhost|127\.0\.0\.1)(?::\d+)?(?=/)", row["url"].rstrip("/"), link)
+    return link
+
+
+def run_login(args, env):
+    path = aoa_home(env) / "logins.md"
+    rows = read_logins(path)
+    if not rows:
+        raise CliError(f"No systems in {home_path(path)}. Add a table row: | Name | Env | URL | Server (ssh) | Command | Note |", 1)
+    if args.list or not args.words:
+        w = max(len(f"{r['name']} {r['env']}") for r in rows)
+        print("\n".join(f"{(r['name'] + ' ' + r['env']):<{w}}  {r['url']}{'  (link by command)' if r['command'] else ''}" for r in rows))
+        return 0
+    hits = match_logins(rows, args.words)
+    if len(hits) != 1:
+        names = ", ".join(f"{r['name']} {r['env']}" for r in (hits or rows))
+        raise CliError(f"{'Several match' if hits else 'Nothing matches'} \"{' '.join(args.words)}\": {names}", 1)
+    row = hits[0]
+    link = login_link(row)
+    live = row["env"].lower() in LIVE_ENVS
+    print(f"{row['name']} {row['env']}{' (LIVE)' if live else ''}: {link}")
+    if row["note"]:
+        print(row["note"])
+    if not args.no_open and sys.platform == "darwin":
+        subprocess.run(["pbcopy"], input=link, text=True, check=False)
+        subprocess.run(["open", link], check=False)
+    return 0
+
+
 def resolve_day(text, today):
     if text in ("today", "yesterday"):
         return (today - timedelta(days=text == "yesterday")).isoformat()
@@ -1104,6 +1179,10 @@ def main(argv=None, env=None):
                    help="record a booked entry in ~/.aoa/tempo/YYYY-MM.md (local only)")
     p.add_argument("--date", dest="book_date", help=argparse.SUPPRESS)
     p.add_argument("--tickets", default=str(tickets_dir))
+    p = sub.add_parser("login", help="login link for a system from ~/.aoa/logins.md (no Jira call)")
+    p.add_argument("words", nargs="*", help="words of the system's name and environment, e.g. shop portal dev")
+    p.add_argument("--list", action="store_true", help="every system in the table")
+    p.add_argument("--no-open", action="store_true", help="only print the link: no browser, no clipboard")
     p = sub.add_parser("sessions", help="what earlier Claude sessions were about (no Jira call)")
     p.add_argument("key", nargs="?", help="ticket key or folder name: every prompt and the last answer of its sessions")
     p.add_argument("--grep", metavar="REGEX", help="only prompts and last answers that match")
@@ -1120,6 +1199,8 @@ def main(argv=None, env=None):
                 raise CliError("--book needs KEY DURATION [TEXT]", 2)
             args.date = args.book_date or args.date
             return run_tempo(args, env)
+        if args.cmd == "login":
+            return run_login(args, env)
         if args.cmd == "sessions":
             try:
                 return run_sessions(args, env)
